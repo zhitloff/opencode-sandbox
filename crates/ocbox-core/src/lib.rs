@@ -7,6 +7,7 @@ pub mod env;
 pub mod models;
 pub mod nginx;
 pub mod opencode;
+pub mod ui;
 
 pub use config::{
     ConfigError, FileIo, ProjectLayout, default_opencode_config_dir, default_opencode_data_dir,
@@ -19,3 +20,4 @@ pub use env::{EnvDocument, EnvEntry};
 pub use models::{DEFAULT_ENDPOINT, container_url, models_url, parse_models};
 pub use nginx::{Directive, LocationVm, NginxDocument, NginxParseException, ServerVm};
 pub use opencode::{Model, OpencodeDocument, Permission, Provider};
+pub use ui::ui_url;

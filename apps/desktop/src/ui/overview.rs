@@ -42,9 +42,7 @@ pub fn view(s: &State, t: Theme) -> El {
         .fill(accent())
         .hover_fill(hex("#4F6DF7"))
         .press_fill(hex("#3450D8"))
-        .on_press(|_: &mut State, tx: &mut Tx| {
-            let _ = tx.open_url("http://localhost:4096/");
-        })
+        .on_press(|s: &mut State, tx: &mut Tx| s.open_ui(tx))
         .child(text("Открыть UI").font(SMALL).color(Color::WHITE));
 
     let primary = if state.all_running {
