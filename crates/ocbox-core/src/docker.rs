@@ -270,6 +270,57 @@ impl DockerService {
         )
     }
 
+    /// Ответ OpenAI-совместимого сервера на запрос списка моделей.
+    ///
+    /// Запрос выполняется изнутри compose-сети: провайдеры адресуются именами
+    /// сервисов (`http://proxy:8001/v1`), которые с хоста не резолвятся. В
+    /// образе `opencode` есть curl, в `nginx:alpine` — busybox wget; второй
+    /// вариант спасает, когда контейнер opencode остановлен.
+    pub fn fetch_models(&self, url: &str) -> CommandResult {
+        let url = crate::models::container_url(url);
+        let opencode = self.run_compose(
+            &[
+                "exec",
+                "-T",
+                "opencode",
+                "curl",
+                "-fsS",
+                "--max-time",
+                "25",
+                url.as_str(),
+            ],
+            45,
+        );
+        if opencode.ok() {
+            return opencode;
+        }
+        let proxy = self.run_compose(
+            &[
+                "exec",
+                "-T",
+                "proxy",
+                "wget",
+                "-q",
+                "-T",
+                "25",
+                "-O",
+                "-",
+                url.as_str(),
+            ],
+            45,
+        );
+        if proxy.ok() {
+            return proxy;
+        }
+        // Если opencode даже не запущен, его ошибка — только «service is not
+        // running»; полезнее рассказать, что ответил (или не ответил) proxy.
+        if opencode.output.contains("is not running") {
+            proxy
+        } else {
+            opencode
+        }
+    }
+
     pub fn follow_logs<F, G>(&self, tail: usize, on_line: F, on_exit: G) -> LogStream
     where
         F: Fn(String) + Send + 'static,

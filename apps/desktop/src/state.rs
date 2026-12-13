@@ -385,6 +385,59 @@ impl State {
         })
         .ok();
     }
+
+    /// Запрашивает у сервера провайдера список моделей (`baseURL + endpoint`).
+    ///
+    /// Запрос уходит в фоновой задаче изнутри compose-сети, поэтому кнопку
+    /// можно нажимать и во время правки формы.
+    pub fn fetch_provider_models(&mut self, index: usize) {
+        let Some(provider) = self.models.providers.get(index) else {
+            return;
+        };
+        if matches!(provider.remote, RemoteModels::Loading) {
+            return;
+        }
+        let Some(handle) = self.handle.clone() else {
+            self.set_toast("Фоновые задачи ещё не готовы", false);
+            return;
+        };
+        let Some(layout) = self.layout.clone() else {
+            self.set_toast("Каталог проекта не найден", false);
+            return;
+        };
+        let url = provider.models_url();
+        if url.is_empty() {
+            self.set_toast("Сначала укажите Base URL провайдера", false);
+            return;
+        }
+        self.models.providers[index].remote = RemoteModels::Loading;
+        rune::task::spawn("ocbox models list", move || {
+            let result = DockerService::new(layout).fetch_models(&url);
+            let outcome = if result.ok() {
+                ocbox_core::parse_models(&result.output)
+            } else {
+                Err(fetch_error(&result))
+            };
+            handle.update(move |state, tx| {
+                let Some(provider) = state.models.providers.get_mut(index) else {
+                    return;
+                };
+                match outcome {
+                    Ok(models) => {
+                        let count = models.len();
+                        provider.remote = RemoteModels::Loaded(models);
+                        state.set_toast(format!("Сервер вернул моделей: {count}"), true);
+                    }
+                    Err(message) => {
+                        provider.remote = RemoteModels::Failed(message.clone());
+                        state.set_toast(format!("Список моделей: {message}"), false);
+                    }
+                }
+                tx.instant();
+            });
+        })
+        .ok();
+    }
 }
 
 impl crate::ui::PageDirty for State {
@@ -490,7 +543,21 @@ pub struct ProviderForm {
     pub name: TextEdit,
     pub package: TextEdit,
     pub base_url: TextEdit,
+    /// Путь списка моделей (`/models`), в opencode.json не сохраняется.
+    pub endpoint: TextEdit,
+    /// Последний ответ сервера на запрос списка моделей.
+    pub remote: RemoteModels,
     pub models: Vec<ModelForm>,
+}
+
+/// Ответ сервера на запрос списка моделей провайдера.
+#[derive(Debug, Default)]
+pub enum RemoteModels {
+    #[default]
+    Idle,
+    Loading,
+    Loaded(Vec<String>),
+    Failed(String),
 }
 
 impl ProviderForm {
@@ -502,8 +569,44 @@ impl ProviderForm {
             name: form_text(""),
             package: form_text("@opencode/ai/providers/openai-compatible"),
             base_url: form_text("http://proxy:1234/v1"),
+            endpoint: form_text(ocbox_core::DEFAULT_ENDPOINT),
+            remote: RemoteModels::Idle,
             models: Vec::new(),
         }
+    }
+
+    /// Адрес запроса списка моделей: `baseURL` + endpoint.
+    pub fn models_url(&self) -> String {
+        ocbox_core::models_url(self.base_url.text.trim(), self.endpoint.text.trim())
+    }
+
+    /// Модель уже есть в конфигурации — по ключу или по `modelID`.
+    pub fn has_model(&self, id: &str) -> bool {
+        let id = id.trim();
+        !id.is_empty()
+            && self
+                .models
+                .iter()
+                .any(|model| model.id.text.trim() == id || model.model_id.text.trim() == id)
+    }
+
+    /// Добавляет модель, если её ещё нет. Возвращает `true`, когда список изменился.
+    pub fn add_model(&mut self, id: &str) -> bool {
+        let id = id.trim();
+        if id.is_empty() || self.has_model(id) {
+            return false;
+        }
+        self.models.push(ModelForm::from_remote(id));
+        true
+    }
+
+    /// Добавляет все модели из ответа сервера, кроме уже настроенных.
+    pub fn add_remote_models(&mut self) -> usize {
+        let RemoteModels::Loaded(ids) = &self.remote else {
+            return 0;
+        };
+        let ids = ids.clone();
+        ids.iter().filter(|id| self.add_model(id)).count()
     }
 }
 
@@ -519,6 +622,15 @@ impl ModelForm {
             id: form_text(""),
             name: form_text(""),
             model_id: form_text(""),
+        }
+    }
+
+    /// Модель из ответа сервера: ключ, имя и `modelID` совпадают.
+    pub fn from_remote(id: &str) -> Self {
+        Self {
+            id: form_text(id),
+            name: form_text(id),
+            model_id: form_text(id),
         }
     }
 }
@@ -541,6 +653,28 @@ impl PermissionForm {
 
 fn form_text(value: &str) -> TextEdit {
     TextEdit::new(value)
+}
+
+/// Короткое сообщение об ошибке запроса: тело HTML-ошибки в UI не помещается.
+fn fetch_error(result: &ocbox_core::CommandResult) -> String {
+    let output = result.output.trim();
+    if output.is_empty() {
+        return format!("Запрос завершился с кодом {}", result.exit_code);
+    }
+    if output.starts_with('<') {
+        return "Сервер вернул ошибку вместо списка моделей.".into();
+    }
+    let line = output
+        .lines()
+        .find(|line| !line.trim().is_empty())
+        .unwrap_or(output)
+        .trim();
+    const LIMIT: usize = 240;
+    if line.chars().count() > LIMIT {
+        format!("{}…", line.chars().take(LIMIT).collect::<String>())
+    } else {
+        line.to_string()
+    }
 }
 
 impl ModelsPage {
@@ -644,6 +778,8 @@ impl ModelsPage {
                 name: form_text(&provider.name),
                 package: form_text(&provider.package),
                 base_url: form_text(&provider.base_url),
+                endpoint: form_text(ocbox_core::DEFAULT_ENDPOINT),
+                remote: RemoteModels::Idle,
                 models: provider
                     .models
                     .into_iter()
@@ -1264,6 +1400,88 @@ mod tests {
         assert_eq!(page.providers[0].models.len(), 1);
         assert!(page.pending_delete.is_none());
         assert!(page.dirty, "удаление модели ждёт сохранения");
+    }
+
+    #[test]
+    fn adding_remote_model_skips_existing_entries() {
+        let mut provider = ProviderForm::blank();
+        provider.models.push(ModelForm::blank());
+        provider.models[0].id = form_text("qwen3.6-35b");
+        provider.models[0].model_id = form_text("Qwen3.6-35B-A3B.gguf");
+
+        assert!(provider.has_model("qwen3.6-35b"), "совпадение по ключу");
+        assert!(
+            provider.has_model("Qwen3.6-35B-A3B.gguf"),
+            "совпадение по modelID"
+        );
+        assert!(
+            !provider.add_model("qwen3.6-35b"),
+            "дубликат не добавляется"
+        );
+
+        assert!(provider.add_model("nemotron"));
+        assert_eq!(provider.models.len(), 2);
+        assert_eq!(provider.models[1].id.text, "nemotron");
+        assert_eq!(provider.models[1].name.text, "nemotron");
+        assert_eq!(provider.models[1].model_id.text, "nemotron");
+        assert!(
+            !provider.add_model("nemotron"),
+            "повторный клик ничего не меняет"
+        );
+    }
+
+    #[test]
+    fn adds_all_server_models_except_configured() {
+        let mut provider = ProviderForm::blank();
+        provider.models.push(ModelForm::from_remote("a"));
+        provider.remote = RemoteModels::Loaded(vec!["a".into(), "b".into(), "c".into()]);
+
+        assert_eq!(provider.add_remote_models(), 2);
+        assert_eq!(provider.models.len(), 3);
+        assert_eq!(provider.models[1].id.text, "b");
+        assert_eq!(provider.models[2].id.text, "c");
+        assert_eq!(
+            provider.add_remote_models(),
+            0,
+            "повторно ничего не добавляется"
+        );
+    }
+
+    #[test]
+    fn models_url_uses_base_url_and_endpoint() {
+        let mut provider = ProviderForm::blank();
+        provider.base_url = form_text("http://proxy:8001/v1/");
+        provider.endpoint = form_text("models");
+        assert_eq!(provider.models_url(), "http://proxy:8001/v1/models");
+
+        provider.endpoint = form_text("");
+        assert_eq!(provider.models_url(), "http://proxy:8001/v1/models");
+
+        provider.base_url = form_text("");
+        assert_eq!(provider.models_url(), "");
+    }
+
+    #[test]
+    fn fetch_error_stays_short() {
+        let result = |output: &str, exit_code: i32| ocbox_core::CommandResult {
+            command: Vec::new(),
+            exit_code,
+            output: output.into(),
+        };
+        assert_eq!(fetch_error(&result("", 1)), "Запрос завершился с кодом 1");
+        assert_eq!(
+            fetch_error(&result("<html>502 Bad Gateway</html>", 8)),
+            "Сервер вернул ошибку вместо списка моделей."
+        );
+        assert_eq!(
+            fetch_error(&result(
+                "\ncurl: (22) The requested URL returned error: 404\n",
+                22
+            )),
+            "curl: (22) The requested URL returned error: 404"
+        );
+        let long = fetch_error(&result(&"x".repeat(500), 1));
+        assert_eq!(long.chars().count(), 241, "длинный текст обрезается");
     }
 
     #[test]

@@ -124,7 +124,7 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::{DeleteTarget, EditorMode, ModelForm, ProviderForm};
+    use crate::state::{DeleteTarget, EditorMode, ModelForm, ProviderForm, RemoteModels};
     use rune::{Env, Runtime};
 
     fn runtime() -> Runtime<State> {
@@ -288,6 +288,41 @@ mod tests {
             rt.state.models.dirty,
             "удаление вступает в силу после «Сохранить»"
         );
+    }
+
+    #[test]
+    fn provider_can_fetch_and_add_server_models() {
+        let mut rt = runtime();
+        rt.state.section = Section::Opencode;
+        rt.state.models.mode = EditorMode::Form;
+        let mut provider = ProviderForm::blank();
+        provider.editing = true;
+        provider.models.push(ModelForm::from_remote("already-here"));
+        provider.remote = RemoteModels::Loaded(vec!["already-here".into(), "fresh-model".into()]);
+        rt.state.models.providers = vec![provider];
+        rt.state.models.selected = 0;
+        rt.state.models.dirty = false;
+        rt.frame(0.0);
+
+        assert!(
+            rt.try_focus_by_role("textbox", "Models endpoint").is_ok(),
+            "после Base URL есть поле endpoint"
+        );
+        assert!(
+            rt.find_by_role("button", "Получить список").is_ok(),
+            "рядом с полем есть кнопка запроса"
+        );
+
+        rt.click_by_role("button", "Добавить");
+        rt.frame(0.0);
+        let provider = &rt.state.models.providers[0];
+        assert_eq!(
+            provider.models.len(),
+            2,
+            "существующая модель не дублируется"
+        );
+        assert_eq!(provider.models[1].id.text, "fresh-model");
+        assert!(rt.state.models.dirty, "добавление ждёт сохранения");
     }
 
     #[test]

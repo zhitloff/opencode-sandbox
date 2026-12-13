@@ -4,7 +4,8 @@ use rune::tok::Theme;
 use rune::{El, TextEdit, col, row, text};
 
 use crate::state::{
-    DeleteTarget, EditorMode, ModelForm, OpencodeTab, PermissionForm, ProviderForm, State,
+    DeleteTarget, EditorMode, ModelForm, OpencodeTab, PermissionForm, ProviderForm, RemoteModels,
+    State,
 };
 use crate::ui::components::*;
 
@@ -329,31 +330,40 @@ fn provider_detail(t: Theme, provider: &ProviderForm, index: usize) -> El {
             editing,
             rune::edit_access(move |s: &mut State| &mut s.models.providers[index].base_url),
         ))
-        .child(divider(t))
+        .child(endpoint_row(t, provider, index))
         .child(
-            row()
-                .w_full()
-                .justify_between()
-                .center_y()
-                .gap(12.0)
-                .child(card_title(
-                    t,
-                    "Модели",
-                    "Пустой список означает, что opencode спросит модели у сервера.",
-                ))
-                .child(button(
-                    "Добавить модель",
-                    ButtonKind::Secondary,
-                    editing,
-                    t,
-                    move |s: &mut State| {
-                        if let Some(provider) = s.models.providers.get_mut(index) {
-                            provider.models.push(ModelForm::blank());
-                        }
-                        s.models.dirty = true;
-                    },
-                )),
+            text("Запрос уходит из контейнера opencode: адреса вида proxy:8001 доступны только внутри docker-сети.".to_string())
+                .font(TINY)
+                .color(t.text_secondary)
+                .wrap(),
         );
+    if let Some(remote) = remote_models_card(t, provider, index) {
+        detail = detail.child(remote);
+    }
+    detail = detail.child(divider(t)).child(
+        row()
+            .w_full()
+            .justify_between()
+            .center_y()
+            .gap(12.0)
+            .child(card_title(
+                t,
+                "Модели",
+                "Пустой список означает, что opencode спросит модели у сервера.",
+            ))
+            .child(button(
+                "Добавить модель",
+                ButtonKind::Secondary,
+                editing,
+                t,
+                move |s: &mut State| {
+                    if let Some(provider) = s.models.providers.get_mut(index) {
+                        provider.models.push(ModelForm::blank());
+                    }
+                    s.models.dirty = true;
+                },
+            )),
+    );
 
     if provider.models.is_empty() {
         detail = detail.child(
@@ -366,6 +376,148 @@ fn provider_detail(t: Theme, provider: &ProviderForm, index: usize) -> El {
         detail = detail.child(model_table(t, provider, index, editing));
     }
     detail
+}
+
+/// Строка запроса списка моделей: endpoint и кнопка «Получить список».
+///
+/// Endpoint — не часть opencode.json, а настройка запроса, поэтому поле
+/// доступно всегда и не помечает страницу как изменённую.
+fn endpoint_row(t: Theme, provider: &ProviderForm, index: usize) -> El {
+    let loading = matches!(provider.remote, RemoteModels::Loading);
+    let can_fetch = !loading && !provider.base_url.text.trim().is_empty();
+    row()
+        .w_full()
+        .gap(10.0)
+        .items_end()
+        .child(col().grow(1.0).min_w(0.0).child(probe_field(
+            t,
+            "Models endpoint",
+            &provider.endpoint,
+            ocbox_core::DEFAULT_ENDPOINT,
+            rune::edit_access(move |s: &mut State| &mut s.models.providers[index].endpoint),
+        )))
+        .child(button(
+            if loading {
+                "Запрашиваю…"
+            } else {
+                "Получить список"
+            },
+            ButtonKind::Secondary,
+            can_fetch,
+            t,
+            move |s: &mut State| s.fetch_provider_models(index),
+        ))
+}
+
+/// Ответ сервера: что можно добавить в список моделей провайдера.
+fn remote_models_card(t: Theme, provider: &ProviderForm, index: usize) -> Option<El> {
+    let (ids, missing) = match &provider.remote {
+        RemoteModels::Idle => return None,
+        RemoteModels::Loading | RemoteModels::Failed(_) => (None, 0),
+        RemoteModels::Loaded(ids) => (
+            Some(ids),
+            ids.iter().filter(|id| !provider.has_model(id)).count(),
+        ),
+    };
+    let url = provider.models_url();
+    let subtitle = if url.is_empty() {
+        "Сначала укажите Base URL провайдера.".to_string()
+    } else {
+        url
+    };
+    let mut head = row()
+        .w_full()
+        .justify_between()
+        .center_y()
+        .gap(12.0)
+        .child(card_title(t, "Модели на сервере", &subtitle));
+    if ids.is_some() {
+        head = head.child(button(
+            &format!("Добавить все ({missing})"),
+            ButtonKind::Secondary,
+            missing > 0,
+            t,
+            move |s: &mut State| {
+                let mut added = 0;
+                if let Some(provider) = s.models.providers.get_mut(index) {
+                    added = provider.add_remote_models();
+                }
+                if added > 0 {
+                    s.models.dirty = true;
+                    s.set_toast(format!("Добавлено моделей: {added}"), true);
+                }
+            },
+        ));
+    }
+    let mut body = flat_card(t).child(head);
+    match &provider.remote {
+        RemoteModels::Loading => {
+            body = body.child(
+                text("Запрашиваю список моделей…".to_string())
+                    .font(SMALL)
+                    .color(t.text_secondary),
+            );
+        }
+        RemoteModels::Failed(message) => {
+            body = body.child(error_row(t, message));
+        }
+        RemoteModels::Loaded(ids) => {
+            if ids.is_empty() {
+                body = body.child(
+                    text("Сервер вернул пустой список моделей.".to_string())
+                        .font(SMALL)
+                        .color(t.text_secondary),
+                );
+            }
+            for id in ids {
+                body = body.child(remote_model_row(t, id, provider.has_model(id), index));
+            }
+        }
+        RemoteModels::Idle => {}
+    }
+    Some(body)
+}
+
+/// Строка ответа сервера: ID модели и кнопка добавления либо пометка, что она
+/// уже есть в конфигурации.
+fn remote_model_row(t: Theme, id: &str, present: bool, provider_index: usize) -> El {
+    let action = if present {
+        pill(t, "уже добавлена", t.text_secondary)
+    } else {
+        let id = id.to_string();
+        button(
+            "Добавить",
+            ButtonKind::Subtle,
+            true,
+            t,
+            move |s: &mut State| {
+                let mut added = false;
+                if let Some(provider) = s.models.providers.get_mut(provider_index) {
+                    added = provider.add_model(&id);
+                }
+                if added {
+                    s.models.dirty = true;
+                }
+            },
+        )
+    };
+    row()
+        .w_full()
+        .justify_between()
+        .center_y()
+        .gap(12.0)
+        .padding(6.0)
+        .radius(8.0)
+        .hover_fill(t.hover)
+        .child(
+            col().grow(1.0).min_w(0.0).child(
+                text(id.to_string())
+                    .font(MONO_SMALL)
+                    .color(t.text)
+                    .truncate(),
+            ),
+        )
+        .child(action)
 }
 
 /// Поле провайдера: в режиме просмотра значение доступно только для чтения.

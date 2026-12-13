@@ -168,6 +168,28 @@ pub fn field<S: PageDirty + 'static>(
         )
 }
 
+/// Поле, которое не отмечает страницу как изменённую: значение живёт только в
+/// текущем сеансе (например, endpoint для запроса списка моделей).
+pub fn probe_field<S: 'static>(
+    t: Theme,
+    label: &str,
+    edit: &TextEdit,
+    placeholder: &str,
+    on_edit: impl for<'a> Fn(&'a mut S) -> &'a mut TextEdit + 'static,
+) -> El {
+    col()
+        .w_full()
+        .gap(5.0)
+        .child(text(label.to_string()).font(TINY).color(t.text_secondary))
+        .child(
+            input_frame(t, label, edit)
+                .placeholder(placeholder.to_string(), t.text_secondary.alpha(0.55))
+                .fill(t.bg)
+                .caret_color(accent())
+                .on_edit(on_edit),
+        )
+}
+
 /// Поле только для просмотра: значение видно и его можно выделить, но изменить —
 /// лишь после перехода в режим редактирования.
 pub fn readonly_field(t: Theme, label: &str, edit: &TextEdit) -> El {

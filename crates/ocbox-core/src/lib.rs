@@ -4,6 +4,7 @@
 pub mod config;
 pub mod docker;
 pub mod env;
+pub mod models;
 pub mod nginx;
 pub mod opencode;
 
@@ -15,5 +16,6 @@ pub use docker::{
     CommandResult, ContainerStatus, DockerService, EnvironmentState, LogParser, LogStream, PsResult,
 };
 pub use env::{EnvDocument, EnvEntry};
+pub use models::{DEFAULT_ENDPOINT, container_url, models_url, parse_models};
 pub use nginx::{Directive, LocationVm, NginxDocument, NginxParseException, ServerVm};
 pub use opencode::{Model, OpencodeDocument, Permission, Provider};
