@@ -349,15 +349,6 @@ fn header(s: &State, t: Theme) -> El {
                         .gap(8.0)
                         .center_y()
                         .child(button(
-                            "Отменить",
-                            ButtonKind::Ghost,
-                            dirty,
-                            t,
-                            |s: &mut State| {
-                                s.pending_discard = true;
-                            },
-                        ))
-                        .child(button(
                             "Перечитать",
                             ButtonKind::Ghost,
                             true,
@@ -366,7 +357,16 @@ fn header(s: &State, t: Theme) -> El {
                                 s.reload_configs();
                             },
                         ))
-                        .child(save),
+                        .child(save)
+                        .child(button(
+                            "Отменить",
+                            ButtonKind::Ghost,
+                            dirty,
+                            t,
+                            |s: &mut State| {
+                                s.pending_discard = true;
+                            },
+                        )),
                 ),
         )
         .child(divider(t))
