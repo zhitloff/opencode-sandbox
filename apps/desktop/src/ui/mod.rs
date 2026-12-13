@@ -13,6 +13,14 @@ use rune::{Color, Cx, El, ScrollSpec, col, el, row, text};
 use crate::state::{Section, State};
 use components::*;
 
+/// Полоса прозрачного заголовка окна macOS: там система рисует «светофор»,
+/// поэтому содержимое начинается ниже, иначе название приложения наезжает на
+/// кнопки окна. На других платформах полосы нет — там рамка окна своя.
+#[cfg(target_os = "macos")]
+const TITLEBAR_BAND: f32 = 28.0;
+#[cfg(not(target_os = "macos"))]
+const TITLEBAR_BAND: f32 = 0.0;
+
 pub fn view(s: &State, _cx: &mut Cx<State>) -> El {
     let t = tok::theme(s.dark);
     row()
@@ -27,6 +35,7 @@ pub fn view(s: &State, _cx: &mut Cx<State>) -> El {
                 .h_full()
                 .min_h(0.0)
                 .min_w(0.0)
+                .child(titlebar_band(t))
                 .child(header(s, t))
                 .child(
                     col()
@@ -61,11 +70,21 @@ fn sidebar(s: &State, t: Theme) -> El {
         .h_full()
         .fill(t.card)
         .padding(14.0)
+        .pt(14.0 + TITLEBAR_BAND)
         .gap(18.0)
         .child(brand(s, t))
         .child(nav)
         .child(el().grow(1.0).min_h(0.0))
         .child(footer(s, t))
+}
+
+/// Пустая полоса под кнопками окна macOS; за неё же удобно тянуть окно.
+fn titlebar_band(t: Theme) -> El {
+    el()
+        .w_full()
+        .h(TITLEBAR_BAND)
+        .fill(t.bg)
+        .window_drag()
 }
 
 fn brand(s: &State, t: Theme) -> El {
