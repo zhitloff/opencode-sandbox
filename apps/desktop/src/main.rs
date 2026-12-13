@@ -8,7 +8,7 @@ mod ui;
 
 use ocbox_core::ContainerStatus;
 use rune::{App, AppSpec, Cx, El};
-use state::{EditorMode, ModelForm, OpencodeTab, ProviderForm, Section, State};
+use state::{OpencodeTab, Section, State};
 
 fn view(s: &State, cx: &mut Cx<State>) -> El {
     ui::view(s, cx)
@@ -124,6 +124,7 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::state::{DeleteTarget, EditorMode, ModelForm, ProviderForm};
     use rune::{Env, Runtime};
 
     fn runtime() -> Runtime<State> {
@@ -227,5 +228,65 @@ mod tests {
         assert!(rt.state.models.dirty);
         let save = rt.find_by_role("button", "Сохранить").expect("save button");
         assert!(!save.disabled, "кнопка «Сохранить» включается при правках");
+    }
+
+    #[test]
+    fn deleting_provider_waits_for_confirmation() {
+        let mut rt = runtime();
+        rt.state.section = Section::Opencode;
+        rt.state.models.mode = EditorMode::Form;
+        let mut provider = ProviderForm::blank();
+        provider.editing = true;
+        rt.state.models.providers = vec![provider];
+        rt.state.models.selected = 0;
+        rt.state.models.dirty = false;
+        rt.frame(0.0);
+
+        rt.click_by_role("button", "Удалить");
+        rt.frame(0.0);
+        assert_eq!(
+            rt.state.models.pending_delete,
+            Some(DeleteTarget::Provider { index: 0 }),
+            "«Удалить» только спрашивает подтверждение"
+        );
+        assert_eq!(
+            rt.state.models.providers.len(),
+            1,
+            "до подтверждения провайдер остаётся на месте"
+        );
+
+        rt.click_by_role("button", "Отмена");
+        rt.frame(0.0);
+        assert!(rt.state.models.pending_delete.is_none());
+        assert_eq!(
+            rt.state.models.providers.len(),
+            1,
+            "«Отмена» ничего не удаляет"
+        );
+        assert!(!rt.state.models.dirty);
+    }
+
+    #[test]
+    fn confirming_deletion_removes_provider() {
+        let mut rt = runtime();
+        rt.state.section = Section::Opencode;
+        rt.state.models.mode = EditorMode::Form;
+        let mut provider = ProviderForm::blank();
+        provider.editing = true;
+        rt.state.models.providers = vec![provider];
+        rt.state.models.selected = 0;
+        rt.frame(0.0);
+
+        rt.click_by_role("button", "Удалить");
+        rt.frame(0.0);
+        rt.click_by_role_in("delete-dialog", "button", "Удалить провайдера");
+        rt.frame(0.0);
+
+        assert!(rt.state.models.providers.is_empty());
+        assert!(rt.state.models.pending_delete.is_none());
+        assert!(
+            rt.state.models.dirty,
+            "удаление вступает в силу после «Сохранить»"
+        );
     }
 }

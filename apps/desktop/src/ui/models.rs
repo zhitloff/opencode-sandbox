@@ -3,7 +3,9 @@
 use rune::tok::Theme;
 use rune::{El, TextEdit, col, row, text};
 
-use crate::state::{EditorMode, ModelForm, OpencodeTab, PermissionForm, ProviderForm, State};
+use crate::state::{
+    DeleteTarget, EditorMode, ModelForm, OpencodeTab, PermissionForm, ProviderForm, State,
+};
 use crate::ui::components::*;
 
 pub fn view(s: &State, t: Theme) -> El {
@@ -288,14 +290,7 @@ fn provider_detail(t: Theme, provider: &ProviderForm, index: usize) -> El {
                             true,
                             t,
                             move |s: &mut State| {
-                                if index < s.models.providers.len() {
-                                    s.models.providers.remove(index);
-                                    s.models.selected = s
-                                        .models
-                                        .selected
-                                        .min(s.models.providers.len().saturating_sub(1));
-                                    s.models.dirty = true;
-                                }
+                                s.models.pending_delete = Some(DeleteTarget::Provider { index });
                             },
                         )),
                 ),
@@ -471,14 +466,60 @@ fn model_table_row(
             editing,
             t,
             move |s: &mut State| {
-                if let Some(provider) = s.models.providers.get_mut(provider_index) {
-                    if model_index < provider.models.len() {
-                        provider.models.remove(model_index);
-                    }
-                }
-                s.models.dirty = true;
+                s.models.pending_delete = Some(DeleteTarget::Model {
+                    provider: provider_index,
+                    model: model_index,
+                });
             },
         )))
+}
+
+/// Окно подтверждения удаления провайдера или модели.
+pub fn delete_dialog(s: &State, t: Theme) -> Option<El> {
+    let target = s.models.pending_delete?;
+    let (title, message, confirm) = match target {
+        DeleteTarget::Provider { index } => {
+            let name = s.models.provider_label(index);
+            let models = s.models.providers.get(index).map_or(0, |p| p.models.len());
+            let message = if models == 0 {
+                format!("Провайдер «{name}» пропадёт из opencode.json после сохранения.")
+            } else {
+                format!(
+                    "Провайдер «{name}» и его модели ({models}) пропадут из opencode.json после сохранения."
+                )
+            };
+            ("Удалить провайдера?", message, "Удалить провайдера")
+        }
+        DeleteTarget::Model { provider, model } => {
+            let name = s.models.model_label(provider, model);
+            let owner = s.models.provider_label(provider);
+            let message = format!(
+                "Модель «{name}» пропадёт из opencode.json после сохранения. Провайдер «{owner}» останется."
+            );
+            ("Удалить модель?", message, "Удалить модель")
+        }
+    };
+    Some(dialog(
+        t,
+        "delete-dialog",
+        title,
+        &message,
+        [
+            button(
+                "Отмена",
+                ButtonKind::Secondary,
+                true,
+                t,
+                |s: &mut State| {
+                    s.models.pending_delete = None;
+                },
+            ),
+            button(confirm, ButtonKind::Danger, true, t, |s: &mut State| {
+                s.models.confirm_delete();
+            }),
+        ],
+        |s: &mut State| s.models.pending_delete = None,
+    ))
 }
 
 fn permissions(s: &State, t: Theme) -> El {

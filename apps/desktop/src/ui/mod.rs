@@ -24,7 +24,7 @@ const TITLEBAR_BAND: f32 = 0.0;
 
 pub fn view(s: &State, _cx: &mut Cx<State>) -> El {
     let t = tok::theme(s.dark);
-    row()
+    let page = row()
         .w_full()
         .h_full()
         .fill(t.bg)
@@ -47,7 +47,13 @@ pub fn view(s: &State, _cx: &mut Cx<State>) -> El {
                         .child(page(s, t)),
                 )
                 .child(status_bar(s, t)),
-        )
+        );
+    let mut root = col().w_full().h_full().fill(t.bg).child(page);
+    // Подтверждения удаления рисуются поверх всей страницы, а не внутри неё.
+    if let Some(dialog) = models::delete_dialog(s, t) {
+        root = root.child(dialog);
+    }
+    root
 }
 
 fn page(s: &State, t: Theme) -> El {

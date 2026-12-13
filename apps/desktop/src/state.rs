@@ -453,6 +453,15 @@ pub struct ModelsPage {
     pub dirty: bool,
     pub error: Option<String>,
     pub load_error: Option<String>,
+    /// Удаление ждёт подтверждения в модальном окне.
+    pub pending_delete: Option<DeleteTarget>,
+}
+
+/// Что пользователь попросил удалить: провайдера или одну из его моделей.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeleteTarget {
+    Provider { index: usize },
+    Model { provider: usize, model: usize },
 }
 
 pub struct ProviderForm {
@@ -516,8 +525,67 @@ fn form_text(value: &str) -> TextEdit {
 }
 
 impl ModelsPage {
+    /// Имя провайдера, как его видит пользователь.
+    pub fn provider_label(&self, index: usize) -> String {
+        let Some(provider) = self.providers.get(index) else {
+            return "Без имени".into();
+        };
+        let name = provider.name.text.trim();
+        if name.is_empty() {
+            let id = provider.id.text.trim();
+            if id.is_empty() {
+                "Без имени".into()
+            } else {
+                id.to_string()
+            }
+        } else {
+            name.to_string()
+        }
+    }
+
+    /// Имя модели для окна подтверждения: имя, иначе ID, иначе modelID.
+    pub fn model_label(&self, provider: usize, model: usize) -> String {
+        let Some(form) = self
+            .providers
+            .get(provider)
+            .and_then(|p| p.models.get(model))
+        else {
+            return "Без имени".into();
+        };
+        for value in [&form.name, &form.id, &form.model_id] {
+            let value = value.text.trim();
+            if !value.is_empty() {
+                return value.to_string();
+            }
+        }
+        "Без имени".into()
+    }
+
+    /// Выполняет удаление, подтверждённое в модальном окне.
+    pub fn confirm_delete(&mut self) {
+        match self.pending_delete.take() {
+            Some(DeleteTarget::Provider { index }) => {
+                if index < self.providers.len() {
+                    self.providers.remove(index);
+                    self.selected = self.selected.min(self.providers.len().saturating_sub(1));
+                    self.dirty = true;
+                }
+            }
+            Some(DeleteTarget::Model { provider, model }) => {
+                if let Some(form) = self.providers.get_mut(provider) {
+                    if model < form.models.len() {
+                        form.models.remove(model);
+                        self.dirty = true;
+                    }
+                }
+            }
+            None => {}
+        }
+    }
+
     pub fn load(&mut self, layout: &ProjectLayout) {
         self.layout = Some(layout.clone());
+        self.pending_delete = None;
         let path = layout.opencode_json();
         let text = match FileIo::read(&path) {
             Ok(text) => text,
@@ -1159,6 +1227,24 @@ mod tests {
         assert!(text.contains("\"timeout\": 30"));
         assert!(text.contains("\"reasoning\": true"));
         assert!(text.contains("\"custom\""));
+    }
+
+    #[test]
+    fn confirm_delete_removes_only_the_chosen_model() {
+        let mut page = ModelsPage::default();
+        let mut provider = ProviderForm::blank();
+        provider.models.push(ModelForm::blank());
+        provider.models.push(ModelForm::blank());
+        page.providers = vec![provider];
+        page.pending_delete = Some(DeleteTarget::Model {
+            provider: 0,
+            model: 1,
+        });
+        page.confirm_delete();
+
+        assert_eq!(page.providers[0].models.len(), 1);
+        assert!(page.pending_delete.is_none());
+        assert!(page.dirty, "удаление модели ждёт сохранения");
     }
 
     #[test]

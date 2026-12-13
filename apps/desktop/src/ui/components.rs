@@ -1,7 +1,7 @@
 //! Small design-system helpers shared by every page.
 
 use rune::tok::{TextStyle, Theme};
-use rune::{Color, El, TextEdit, col, el, row, text, text_input};
+use rune::{Color, El, Shadow, TextEdit, col, el, row, text, text_input};
 
 pub const HERO: TextStyle = TextStyle::new(28.0, 700.0);
 pub const H1: TextStyle = TextStyle::new(20.0, 650.0);
@@ -305,6 +305,59 @@ pub fn card_title(t: Theme, title: &str, subtitle: &str) -> El {
                 .font(SMALL)
                 .color(t.text_secondary)
                 .wrap(),
+        )
+}
+
+/// Модальное окно поверх страницы: затемнение, карточка по центру и действия справа.
+///
+/// Клик мимо карточки и Escape вызывают `on_dismiss` — обычно это «Отмена».
+pub fn dialog<S: 'static>(
+    t: Theme,
+    key: &str,
+    title: &str,
+    message: &str,
+    actions: impl IntoIterator<Item = El>,
+    on_dismiss: impl Fn(&mut S) + 'static,
+) -> El {
+    let dismiss = std::rc::Rc::new(on_dismiss);
+    let scrim = dismiss.clone();
+    el().key(key.to_string())
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .fill(t.bg.alpha(0.6))
+        .center()
+        .child(
+            col()
+                .w(460.0)
+                .gap(16.0)
+                .padding(20.0)
+                .radius(12.0)
+                .fill(t.card)
+                .border(1.0, t.card_border)
+                .border_layout()
+                .box_shadow(Shadow {
+                    x: 0.0,
+                    y: 14.0,
+                    blur: 48.0,
+                    spread: 0.0,
+                    color: Color::BLACK.alpha(0.35),
+                    inset: false,
+                })
+                .role("dialog")
+                .label(title.to_string())
+                .modal(true, move |s: &mut S| scrim(s))
+                .child(
+                    col()
+                        .w_full()
+                        .gap(6.0)
+                        .child(text(title.to_string()).font(H2).color(t.text))
+                        .child(
+                            text(message.to_string())
+                                .font(SMALL)
+                                .color(t.text_secondary)
+                                .wrap(),
+                        ),
+                )
+                .child(row().w_full().justify_end().gap(8.0).children(actions)),
         )
 }
 
