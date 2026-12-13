@@ -408,11 +408,8 @@ impl State {
                 DockerAction::Build => service.build(),
                 DockerAction::Logs => service.logs_both(300),
                 DockerAction::Password => service.logs_both(500),
-                DockerAction::CopyPassword => service.logs_both(500),
             };
-            let copy_password = matches!(action, DockerAction::CopyPassword);
-            let password = if matches!(action, DockerAction::Password | DockerAction::CopyPassword)
-            {
+            let password = if matches!(action, DockerAction::Password) {
                 ocbox_core::LogParser::find_password(&result.output)
             } else {
                 None
@@ -430,12 +427,8 @@ impl State {
                     state.docker.logs = logs;
                     state.docker.logs_visible = true;
                 }
-                let found = password.is_some();
                 if let Some(password) = password {
-                    state.docker.password = Some(password.clone());
-                    if copy_password {
-                        tx.copy(password);
-                    }
+                    state.docker.password = Some(password);
                 }
                 let command_ok = result.ok();
                 let failure = || {
@@ -446,18 +439,13 @@ impl State {
                         format!("{label}: {}", tail.lines().last().unwrap_or(tail))
                     }
                 };
-                let text = if copy_password && found {
-                    "Пароль UI скопирован в буфер обмена".to_string()
-                } else if copy_password && command_ok {
-                    "В логах opencode пароль не найден".to_string()
-                } else if command_ok {
+                let text = if command_ok {
                     format!("{label}: готово")
                 } else {
                     failure()
                 };
-                let ok = if copy_password { found } else { command_ok };
-                state.docker.result = Some((text.clone(), ok));
-                state.set_toast(text, ok);
+                state.docker.result = Some((text.clone(), command_ok));
+                state.set_toast(text, command_ok);
                 tx.instant();
             });
         })
@@ -554,7 +542,6 @@ pub enum DockerAction {
     Build,
     Logs,
     Password,
-    CopyPassword,
 }
 
 impl DockerAction {
@@ -570,7 +557,6 @@ impl DockerAction {
             DockerAction::Build => "Сборка образа",
             DockerAction::Logs => "Чтение логов",
             DockerAction::Password => "Поиск пароля",
-            DockerAction::CopyPassword => "Копирование пароля",
         }
     }
 }

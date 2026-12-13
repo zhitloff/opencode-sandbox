@@ -60,9 +60,6 @@ pub fn view(s: &State, t: Theme) -> El {
     };
 
     let mut actions = row().gap(8.0).center_y().child(primary);
-    if state.all_running {
-        actions = actions.child(password_button(s, t));
-    }
     if state.any_running {
         actions = actions.child(button(
             "Перезапустить",
@@ -310,33 +307,6 @@ pub fn view(s: &State, t: Theme) -> El {
                 .child(quick.grow(1.0)),
         )
         .child(hints)
-}
-
-/// Копирует пароль UI. Если пароль уже нашёлся в логах — сразу кладёт его в
-/// буфер обмена, иначе читает логи opencode в фоне и копирует найденное.
-fn password_button(s: &State, t: Theme) -> El {
-    match &s.docker.password {
-        Some(password) => {
-            let password = password.clone();
-            button_tx(
-                "Скопировать пароль",
-                ButtonKind::Secondary,
-                true,
-                t,
-                move |s: &mut State, tx: &mut Tx| {
-                    tx.copy(password.clone());
-                    s.set_toast("Пароль UI скопирован в буфер обмена", true);
-                },
-            )
-        }
-        None => button(
-            "Скопировать пароль",
-            ButtonKind::Secondary,
-            s.docker.busy.is_none(),
-            t,
-            |s: &mut State| s.start_action(DockerAction::CopyPassword),
-        ),
-    }
 }
 
 fn step(t: Theme, number: &str, title: &str, body: &str, action: El) -> El {
