@@ -96,15 +96,12 @@ fn workspace_card(s: &State, t: Theme) -> El {
                 ))
                 .child(status),
         )
-        .child(touch(
-            field(
-                t,
-                "Путь WORKSPACE",
-                &s.env.workspace,
-                "/Users/you/project",
-                |s: &mut State| &mut s.env.workspace,
-            ),
-            |s: &mut State| s.env.dirty = true,
+        .child(field(
+            t,
+            "Путь WORKSPACE",
+            &s.env.workspace,
+            "/Users/you/project",
+            |s: &mut State| &mut s.env.workspace,
         ))
         .child(
             row()
@@ -182,26 +179,20 @@ fn env_row(t: Theme, entry: &EnvForm, index: usize) -> El {
         .padding(10.0)
         .radius(9.0)
         .fill(t.control_track)
-        .child(touch(
-            col().w(230.0).shrink().child(field(
-                t,
-                "Ключ",
-                &entry.key,
-                "OPENCODE_CONFIG",
-                rune::edit_access(move |s: &mut State| &mut s.env.entries[index].key),
-            )),
-            |s: &mut State| s.env.dirty = true,
-        ))
-        .child(touch(
-            col().grow(1.0).min_w(0.0).child(field(
-                t,
-                "Значение",
-                &entry.value,
-                "путь или значение",
-                rune::edit_access(move |s: &mut State| &mut s.env.entries[index].value),
-            )),
-            |s: &mut State| s.env.dirty = true,
-        ))
+        .child(col().w(230.0).shrink().child(field(
+            t,
+            "Ключ",
+            &entry.key,
+            "OPENCODE_CONFIG",
+            rune::edit_access(move |s: &mut State| &mut s.env.entries[index].key),
+        )))
+        .child(col().grow(1.0).min_w(0.0).child(field(
+            t,
+            "Значение",
+            &entry.value,
+            "путь или значение",
+            rune::edit_access(move |s: &mut State| &mut s.env.entries[index].value),
+        )))
         .child(button(
             "Удалить",
             ButtonKind::Ghost,
@@ -223,15 +214,12 @@ fn raw_card(s: &State, t: Theme) -> El {
             ".env",
             "Полный файл. Кавычки добавляются автоматически только при необходимости.",
         ))
-        .child(touch(
-            code_area(
-                t,
-                &s.env.raw,
-                "WORKSPACE=\nOPENCODE_CONFIG=\nOPENCODE_DATA=\n",
-                420.0,
-                |s: &mut State| &mut s.env.raw,
-            ),
-            |s: &mut State| s.env.dirty = true,
+        .child(code_area(
+            t,
+            &s.env.raw,
+            "WORKSPACE=\nOPENCODE_CONFIG=\nOPENCODE_DATA=\n",
+            420.0,
+            |s: &mut State| &mut s.env.raw,
         ))
         .child(
             row()

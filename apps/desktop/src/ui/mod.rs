@@ -11,6 +11,7 @@ use rune::tok::{self, Theme};
 use rune::{Color, Cx, El, ScrollSpec, Shadow, col, el, row, text};
 
 use crate::state::{Section, State};
+pub use components::PageDirty;
 use components::*;
 
 /// Полоса прозрачного заголовка окна macOS: там система рисует «светофор»,

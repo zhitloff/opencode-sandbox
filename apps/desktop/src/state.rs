@@ -368,6 +368,17 @@ impl State {
     }
 }
 
+impl crate::ui::PageDirty for State {
+    fn mark_page_dirty(&mut self) {
+        match self.section {
+            Section::Opencode => self.models.dirty = true,
+            Section::Proxy => self.proxy.dirty = true,
+            Section::Env => self.env.dirty = true,
+            Section::Overview | Section::Docker => {}
+        }
+    }
+}
+
 pub fn short_path(path: &std::path::Path) -> String {
     let text = path.to_string_lossy();
     if let Some(home) = ocbox_core::config::home_dir() {

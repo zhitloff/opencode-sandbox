@@ -240,37 +240,28 @@ fn server_detail(_s: &State, t: Theme, server: &ServerForm, index: usize) -> El 
                 )),
         )
         .child(two_fields(
-            touch(
-                field(
-                    t,
-                    "listen",
-                    &server.listen,
-                    "4096",
-                    rune::edit_access(move |s: &mut State| &mut s.proxy.servers[index].listen),
-                ),
-                |s: &mut State| s.proxy.dirty = true,
+            field(
+                t,
+                "listen",
+                &server.listen,
+                "4096",
+                rune::edit_access(move |s: &mut State| &mut s.proxy.servers[index].listen),
             ),
-            touch(
-                field(
-                    t,
-                    "server_name",
-                    &server.server_name,
-                    "localhost",
-                    rune::edit_access(move |s: &mut State| &mut s.proxy.servers[index].server_name),
-                ),
-                |s: &mut State| s.proxy.dirty = true,
+            field(
+                t,
+                "server_name",
+                &server.server_name,
+                "localhost",
+                rune::edit_access(move |s: &mut State| &mut s.proxy.servers[index].server_name),
             ),
         ))
-        .child(touch(
-            text_area(
-                t,
-                "Доп. директивы server",
-                &server.extra,
-                "client_max_body_size 10m;",
-                80.0,
-                rune::edit_access(move |s: &mut State| &mut s.proxy.servers[index].extra),
-            ),
-            |s: &mut State| s.proxy.dirty = true,
+        .child(text_area(
+            t,
+            "Доп. директивы server",
+            &server.extra,
+            "client_max_body_size 10m;",
+            80.0,
+            rune::edit_access(move |s: &mut State| &mut s.proxy.servers[index].extra),
         ))
         .child(divider(t))
         .child(
@@ -344,42 +335,33 @@ fn location_card(
                 )),
         )
         .child(two_fields(
-            touch(
-                field(
-                    t,
-                    "Путь",
-                    &location.path,
-                    "/",
-                    rune::edit_access(move |s: &mut State| {
-                        &mut s.proxy.servers[server_index].locations[location_index].path
-                    }),
-                ),
-                |s: &mut State| s.proxy.dirty = true,
-            ),
-            touch(
-                field(
-                    t,
-                    "proxy_pass",
-                    &location.proxy_pass,
-                    "http://host.docker.internal:1234",
-                    rune::edit_access(move |s: &mut State| {
-                        &mut s.proxy.servers[server_index].locations[location_index].proxy_pass
-                    }),
-                ),
-                |s: &mut State| s.proxy.dirty = true,
-            ),
-        ))
-        .child(touch(
             field(
                 t,
-                "Заголовок Host",
-                &location.host_header,
-                "$host",
+                "Путь",
+                &location.path,
+                "/",
                 rune::edit_access(move |s: &mut State| {
-                    &mut s.proxy.servers[server_index].locations[location_index].host_header
+                    &mut s.proxy.servers[server_index].locations[location_index].path
                 }),
             ),
-            |s: &mut State| s.proxy.dirty = true,
+            field(
+                t,
+                "proxy_pass",
+                &location.proxy_pass,
+                "http://host.docker.internal:1234",
+                rune::edit_access(move |s: &mut State| {
+                    &mut s.proxy.servers[server_index].locations[location_index].proxy_pass
+                }),
+            ),
+        ))
+        .child(field(
+            t,
+            "Заголовок Host",
+            &location.host_header,
+            "$host",
+            rune::edit_access(move |s: &mut State| {
+                &mut s.proxy.servers[server_index].locations[location_index].host_header
+            }),
         ))
         .child(
             row()
@@ -421,18 +403,15 @@ fn location_card(
                     },
                 )),
         )
-        .child(touch(
-            text_area(
-                t,
-                "Доп. директивы location",
-                &location.extra,
-                "proxy_read_timeout 3600s;",
-                70.0,
-                rune::edit_access(move |s: &mut State| {
-                    &mut s.proxy.servers[server_index].locations[location_index].extra
-                }),
-            ),
-            |s: &mut State| s.proxy.dirty = true,
+        .child(text_area(
+            t,
+            "Доп. директивы location",
+            &location.extra,
+            "proxy_read_timeout 3600s;",
+            70.0,
+            rune::edit_access(move |s: &mut State| {
+                &mut s.proxy.servers[server_index].locations[location_index].extra
+            }),
         ))
 }
 
@@ -443,15 +422,12 @@ fn raw_card(s: &State, t: Theme) -> El {
             "nginx-proxy.conf",
             "Полный файл. Правьте вручную и проверяйте через nginx -t.",
         ))
-        .child(touch(
-            code_area(
-                t,
-                &s.proxy.raw,
-                "events {\n}\n\nhttp {\n}",
-                460.0,
-                |s: &mut State| &mut s.proxy.raw,
-            ),
-            |s: &mut State| s.proxy.dirty = true,
+        .child(code_area(
+            t,
+            &s.proxy.raw,
+            "events {\n}\n\nhttp {\n}",
+            460.0,
+            |s: &mut State| &mut s.proxy.raw,
         ))
         .child(
             row()

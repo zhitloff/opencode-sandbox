@@ -385,10 +385,7 @@ fn form_field(
     access: impl for<'a> Fn(&'a mut State) -> &'a mut TextEdit + 'static,
 ) -> El {
     if editable {
-        touch(
-            field(t, label, edit, placeholder, access),
-            |s: &mut State| s.models.dirty = true,
-        )
+        field(t, label, edit, placeholder, access)
     } else {
         readonly_field(t, label, edit)
     }
@@ -522,42 +519,33 @@ fn permissions(s: &State, t: Theme) -> El {
                         .w_full()
                         .gap(10.0)
                         .items_start()
-                        .child(touch(
-                            col().w(150.0).child(field(
-                                t,
-                                "Действие",
-                                &rule.action,
-                                "read",
-                                rune::edit_access(move |s: &mut State| {
-                                    &mut s.models.permissions[index].action
-                                }),
-                            )),
-                            |s: &mut State| s.models.dirty = true,
-                        ))
-                        .child(touch(
-                            col().grow(1.0).min_w(0.0).child(field(
-                                t,
-                                "Ресурс",
-                                &rule.resource,
-                                "**/.env*",
-                                rune::edit_access(move |s: &mut State| {
-                                    &mut s.models.permissions[index].resource
-                                }),
-                            )),
-                            |s: &mut State| s.models.dirty = true,
-                        ))
-                        .child(touch(
-                            col().w(120.0).child(field(
-                                t,
-                                "Эффект",
-                                &rule.effect,
-                                "deny",
-                                rune::edit_access(move |s: &mut State| {
-                                    &mut s.models.permissions[index].effect
-                                }),
-                            )),
-                            |s: &mut State| s.models.dirty = true,
-                        )),
+                        .child(col().w(150.0).child(field(
+                            t,
+                            "Действие",
+                            &rule.action,
+                            "read",
+                            rune::edit_access(move |s: &mut State| {
+                                &mut s.models.permissions[index].action
+                            }),
+                        )))
+                        .child(col().grow(1.0).min_w(0.0).child(field(
+                            t,
+                            "Ресурс",
+                            &rule.resource,
+                            "**/.env*",
+                            rune::edit_access(move |s: &mut State| {
+                                &mut s.models.permissions[index].resource
+                            }),
+                        )))
+                        .child(col().w(120.0).child(field(
+                            t,
+                            "Эффект",
+                            &rule.effect,
+                            "deny",
+                            rune::edit_access(move |s: &mut State| {
+                                &mut s.models.permissions[index].effect
+                            }),
+                        ))),
                 ),
         );
     }
@@ -571,15 +559,12 @@ fn raw_card(s: &State, t: Theme) -> El {
             "opencode.json",
             "Полный файл. Неизвестные ключи сохраняются при сохранении формы.",
         ))
-        .child(touch(
-            code_area(
-                t,
-                &s.models.raw,
-                "{\n  \"providers\": {}\n}",
-                420.0,
-                |s: &mut State| &mut s.models.raw,
-            ),
-            |s: &mut State| s.models.dirty = true,
+        .child(code_area(
+            t,
+            &s.models.raw,
+            "{\n  \"providers\": {}\n}",
+            420.0,
+            |s: &mut State| &mut s.models.raw,
         ));
     if let Some(error) = &s.models.error {
         body = body.child(error_row(t, error));

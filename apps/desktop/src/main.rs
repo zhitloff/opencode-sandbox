@@ -8,7 +8,7 @@ mod ui;
 
 use ocbox_core::ContainerStatus;
 use rune::{App, AppSpec, Cx, El};
-use state::{EditorMode, OpencodeTab, ProviderForm, Section, State};
+use state::{EditorMode, ModelForm, OpencodeTab, ProviderForm, Section, State};
 
 fn view(s: &State, cx: &mut Cx<State>) -> El {
     ui::view(s, cx)
@@ -163,6 +163,33 @@ mod tests {
         rt.pointer_up(x, y);
         rt.frame(0.0);
         assert_ne!(rt.state.dark, before);
+    }
+
+    #[test]
+    fn editing_model_name_marks_page_dirty() {
+        let mut rt = runtime();
+        rt.state.section = Section::Opencode;
+        rt.state.models.mode = EditorMode::Form;
+        let mut provider = ProviderForm::blank();
+        provider.editing = true;
+        provider.models.push(ModelForm::blank());
+        rt.state.models.providers = vec![provider];
+        rt.state.models.selected = 0;
+        rt.state.models.dirty = false;
+        rt.frame(0.0);
+
+        rt.try_focus_by_role("textbox", "Имя")
+            .expect("model name field");
+        rt.paste("Qwen");
+        rt.frame(0.0);
+
+        assert_eq!(rt.state.models.providers[0].models[0].name.text, "Qwen");
+        assert!(
+            rt.state.models.dirty,
+            "правка поля помечает страницу изменённой"
+        );
+        let save = rt.find_by_role("button", "Сохранить").expect("save button");
+        assert!(!save.disabled, "кнопка «Сохранить» становится активной");
     }
 
     #[test]

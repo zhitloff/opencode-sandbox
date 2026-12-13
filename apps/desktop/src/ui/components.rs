@@ -124,7 +124,14 @@ fn button_element(label: &str, kind: ButtonKind, enabled: bool, t: Theme) -> El 
     element
 }
 
-pub fn field<S: 'static>(
+/// Состояние, которое умеет отметить свою страницу как изменённую. Поля ввода
+/// вызывают его сами — обёртка вокруг поля для этого не годится: обработчик
+/// ввода ставится только на сам `text_input`.
+pub trait PageDirty {
+    fn mark_page_dirty(&mut self);
+}
+
+pub fn field<S: PageDirty + 'static>(
     t: Theme,
     label: &str,
     edit: &TextEdit,
@@ -138,6 +145,7 @@ pub fn field<S: 'static>(
         .child(
             text_input(edit, BODY)
                 .single_line()
+                .label(label.to_string())
                 .placeholder(placeholder.to_string(), t.text_secondary.alpha(0.55))
                 .h(FIELD_HEIGHT)
                 // Однострочный ввод рисует текст от верхнего края, поэтому
@@ -150,7 +158,8 @@ pub fn field<S: 'static>(
                 .border_layout()
                 .color(t.text)
                 .caret_color(accent())
-                .on_edit(on_edit),
+                .on_edit(on_edit)
+                .on_input_change(|s: &mut S, _tx| s.mark_page_dirty()),
         )
 }
 
@@ -164,6 +173,7 @@ pub fn readonly_field(t: Theme, label: &str, edit: &TextEdit) -> El {
         .child(
             text_input(edit, BODY)
                 .single_line()
+                .label(label.to_string())
                 .h(FIELD_HEIGHT)
                 .py(field_padding_y())
                 .px(10.0)
@@ -176,7 +186,7 @@ pub fn readonly_field(t: Theme, label: &str, edit: &TextEdit) -> El {
         )
 }
 
-pub fn text_area<S: 'static>(
+pub fn text_area<S: PageDirty + 'static>(
     t: Theme,
     label: &str,
     edit: &TextEdit,
@@ -190,6 +200,7 @@ pub fn text_area<S: 'static>(
         .child(text(label.to_string()).font(TINY).color(t.text_secondary))
         .child(
             text_input(edit, MONO)
+                .label(label.to_string())
                 .placeholder(placeholder.to_string(), t.text_secondary.alpha(0.55))
                 .min_h(min_height)
                 .return_inserts_newline(true)
@@ -200,7 +211,8 @@ pub fn text_area<S: 'static>(
                 .border_layout()
                 .color(t.text)
                 .caret_color(accent())
-                .on_edit(on_edit),
+                .on_edit(on_edit)
+                .on_input_change(|s: &mut S, _tx| s.mark_page_dirty()),
         )
 }
 
@@ -224,7 +236,7 @@ pub fn two_fields(left: El, right: El) -> El {
         .child(col().grow(1.0).min_w(0.0).child(right))
 }
 
-pub fn code_area<S: 'static>(
+pub fn code_area<S: PageDirty + 'static>(
     t: Theme,
     edit: &TextEdit,
     placeholder: &str,
@@ -232,6 +244,7 @@ pub fn code_area<S: 'static>(
     on_edit: impl for<'a> Fn(&'a mut S) -> &'a mut TextEdit + 'static,
 ) -> El {
     text_input(edit, MONO)
+        .label("Текстовый редактор".to_string())
         .placeholder(placeholder.to_string(), t.text_secondary.alpha(0.55))
         .min_h(min_height)
         .return_inserts_newline(true)
@@ -243,6 +256,7 @@ pub fn code_area<S: 'static>(
         .color(t.text)
         .caret_color(accent())
         .on_edit(on_edit)
+        .on_input_change(|s: &mut S, _tx| s.mark_page_dirty())
 }
 
 pub fn flat_card(t: Theme) -> El {
@@ -473,11 +487,6 @@ pub fn toggle_row<S: 'static>(
 
 pub fn muted(t: Theme, value: &str) -> El {
     text(value.to_string()).font(SMALL).color(t.text_secondary)
-}
-
-/// Marks the owning page dirty whenever a field is edited.
-pub fn touch<S: 'static>(element: El, dirty: impl Fn(&mut S) + 'static) -> El {
-    element.on_input_change(move |s: &mut S, _tx| dirty(s))
 }
 
 pub fn path_text(t: Theme, value: &str) -> El {
