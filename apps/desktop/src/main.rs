@@ -429,6 +429,76 @@ mod tests {
     }
 
     #[test]
+    fn deleting_rule_waits_for_confirmation() {
+        let mut rt = runtime();
+        rt.state.section = Section::Opencode;
+        rt.state.models.tab = OpencodeTab::Permissions;
+        rt.state.models.permissions = vec![PermissionForm::blank()];
+        rt.state.models.permissions_editing = true;
+        rt.state.models.dirty = false;
+        rt.frame(0.0);
+
+        rt.click_by_role("button", "Удалить");
+        rt.frame(0.0);
+        assert_eq!(
+            rt.state.models.pending_delete,
+            Some(DeleteTarget::Permission { index: 0 }),
+            "«Удалить» только спрашивает подтверждение"
+        );
+        assert_eq!(
+            rt.state.models.permissions.len(),
+            1,
+            "до подтверждения правило остаётся на месте"
+        );
+        assert!(!rt.state.models.dirty);
+
+        rt.click_by_role_in("delete-dialog", "button", "Удалить правило");
+        rt.frame(0.0);
+        assert!(rt.state.models.permissions.is_empty());
+        assert!(rt.state.models.pending_delete.is_none());
+        assert!(
+            rt.state.models.dirty,
+            "удаление вступает в силу после «Сохранить»"
+        );
+    }
+
+    #[test]
+    fn deleting_server_waits_for_confirmation() {
+        let mut rt = runtime();
+        rt.state.section = Section::Proxy;
+        let mut server = ServerForm::blank();
+        server.editing = true;
+        server.locations.clear();
+        rt.state.proxy.servers = vec![server];
+        rt.state.proxy.selected = 0;
+        rt.state.proxy.dirty = false;
+        rt.frame(0.0);
+
+        rt.click_by_role("button", "Удалить");
+        rt.frame(0.0);
+        assert_eq!(
+            rt.state.proxy.pending_delete,
+            Some(0),
+            "«Удалить» только спрашивает подтверждение"
+        );
+        assert_eq!(
+            rt.state.proxy.servers.len(),
+            1,
+            "до подтверждения сервер остаётся на месте"
+        );
+        assert!(!rt.state.proxy.dirty);
+
+        rt.click_by_role_in("server-delete-dialog", "button", "Удалить сервер");
+        rt.frame(0.0);
+        assert!(rt.state.proxy.servers.is_empty());
+        assert!(rt.state.proxy.pending_delete.is_none());
+        assert!(
+            rt.state.proxy.dirty,
+            "удаление вступает в силу после «Сохранить»"
+        );
+    }
+
+    #[test]
     fn cancel_button_asks_before_discarding_changes() {
         let mut rt = runtime();
         rt.state.section = Section::Opencode;

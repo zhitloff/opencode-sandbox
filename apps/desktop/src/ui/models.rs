@@ -641,6 +641,26 @@ pub fn delete_dialog(s: &State, t: Theme) -> Option<El> {
             );
             ("Удалить модель?", message, "Удалить модель")
         }
+        DeleteTarget::Permission { index } => {
+            let label = s
+                .models
+                .permissions
+                .get(index)
+                .map(|rule| {
+                    format!(
+                        "{} {}",
+                        rule.action.text.trim(),
+                        rule.resource.text.trim()
+                    )
+                    .trim()
+                    .to_string()
+                })
+                .filter(|label| !label.is_empty())
+                .unwrap_or_else(|| "Правило".into());
+            let message =
+                format!("Правило «{label}» пропадёт из opencode.json после сохранения.");
+            ("Удалить правило?", message, "Удалить правило")
+        }
     };
     Some(dialog(
         t,
@@ -793,10 +813,7 @@ fn permission_row(t: Theme, rule: &PermissionForm, index: usize, editing: bool) 
             editing,
             t,
             move |s: &mut State| {
-                if index < s.models.permissions.len() {
-                    s.models.permissions.remove(index);
-                }
-                s.models.dirty = true;
+                s.models.pending_delete = Some(DeleteTarget::Permission { index });
             },
         )))
 }

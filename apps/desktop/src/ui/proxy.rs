@@ -259,14 +259,7 @@ fn server_detail(_s: &State, t: Theme, server: &ServerForm, index: usize) -> El 
                             true,
                             t,
                             move |s: &mut State| {
-                                if index < s.proxy.servers.len() {
-                                    s.proxy.servers.remove(index);
-                                    s.proxy.selected = s
-                                        .proxy
-                                        .selected
-                                        .min(s.proxy.servers.len().saturating_sub(1));
-                                    s.proxy.dirty = true;
-                                }
+                                s.proxy.pending_delete = Some(index);
                             },
                         )),
                 ),
@@ -494,6 +487,51 @@ fn location_card(
                 &mut s.proxy.servers[server_index].locations[location_index].extra
             }),
         ))
+}
+
+/// Окно подтверждения удаления блока server.
+pub fn delete_dialog(s: &State, t: Theme) -> Option<El> {
+    let index = s.proxy.pending_delete?;
+    let label = s.proxy.server_label(index);
+    let locations = s
+        .proxy
+        .servers
+        .get(index)
+        .map_or(0, |server| server.locations.len());
+    let message = if locations == 0 {
+        format!("Блок server {label} пропадёт из nginx-proxy.conf после сохранения.")
+    } else {
+        format!(
+            "Блок server {label} и его location ({locations}) пропадут из nginx-proxy.conf после сохранения."
+        )
+    };
+    Some(dialog(
+        t,
+        "server-delete-dialog",
+        "Удалить сервер?",
+        &message,
+        [
+            button(
+                "Отмена",
+                ButtonKind::Secondary,
+                true,
+                t,
+                |s: &mut State| {
+                    s.proxy.pending_delete = None;
+                },
+            ),
+            button(
+                "Удалить сервер",
+                ButtonKind::Danger,
+                true,
+                t,
+                |s: &mut State| {
+                    s.proxy.confirm_delete();
+                },
+            ),
+        ],
+        |s: &mut State| s.proxy.pending_delete = None,
+    ))
 }
 
 fn raw_card(s: &State, t: Theme) -> El {

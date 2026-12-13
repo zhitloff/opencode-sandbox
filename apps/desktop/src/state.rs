@@ -536,6 +536,7 @@ pub struct ModelsPage {
 pub enum DeleteTarget {
     Provider { index: usize },
     Model { provider: usize, model: usize },
+    Permission { index: usize },
 }
 
 pub struct ProviderForm {
@@ -737,6 +738,12 @@ impl ModelsPage {
                     }
                 }
             }
+            Some(DeleteTarget::Permission { index }) => {
+                if index < self.permissions.len() {
+                    self.permissions.remove(index);
+                    self.dirty = true;
+                }
+            }
             None => {}
         }
     }
@@ -923,6 +930,8 @@ pub struct ProxyPage {
     pub error: Option<String>,
     pub load_error: Option<String>,
     pub warnings: Vec<String>,
+    /// Удаление сервера ждёт подтверждения в модальном окне.
+    pub pending_delete: Option<usize>,
 }
 
 pub struct ServerForm {
@@ -976,6 +985,7 @@ impl LocationForm {
 impl ProxyPage {
     pub fn load(&mut self, layout: &ProjectLayout) {
         self.layout = Some(layout.clone());
+        self.pending_delete = None;
         let path = layout.nginx_conf();
         let text = match FileIo::read(&path) {
             Ok(text) => text,
@@ -1069,6 +1079,31 @@ impl ProxyPage {
             servers.push(server);
         }
         Ok(servers)
+    }
+
+    /// Подпись сервера для окна подтверждения: порт и первый proxy_pass.
+    pub fn server_label(&self, index: usize) -> String {
+        let Some(server) = self.servers.get(index) else {
+            return "Без имени".into();
+        };
+        let listen = server.listen.text.trim();
+        if listen.is_empty() {
+            "Без порта".into()
+        } else {
+            format!(":{listen}")
+        }
+    }
+
+    /// Выполняет удаление сервера, подтверждённое в модальном окне.
+    pub fn confirm_delete(&mut self) {
+        let Some(index) = self.pending_delete.take() else {
+            return;
+        };
+        if index < self.servers.len() {
+            self.servers.remove(index);
+            self.selected = self.selected.min(self.servers.len().saturating_sub(1));
+            self.dirty = true;
+        }
     }
 
     pub fn validate(&mut self) {
