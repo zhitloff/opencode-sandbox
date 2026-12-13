@@ -956,6 +956,15 @@ impl ServerForm {
             locations: vec![LocationForm::blank()],
         }
     }
+
+    /// Постоянный блок доступа к UI opencode: он есть в конфиге всегда,
+    /// поэтому на странице прокси не показывается и не редактируется.
+    pub fn is_fixed(&self) -> bool {
+        self.locations.iter().any(|location| {
+            let target = location.proxy_pass.text.trim().to_ascii_lowercase();
+            target.starts_with("http://opencode:") || target.starts_with("https://opencode:")
+        })
+    }
 }
 
 pub struct LocationForm {
@@ -1018,14 +1027,56 @@ impl ProxyPage {
             .into_iter()
             .map(ServerForm::from)
             .collect();
-        if self.selected >= self.servers.len() {
-            self.selected = self.servers.len().saturating_sub(1);
-        }
+        self.select_visible_or_first();
         self.raw = form_text(raw_text);
         self.doc = Some(document);
         self.dirty = false;
         self.error = None;
         self.warnings.clear();
+    }
+
+    /// Серверы, которые видит пользователь: блок opencode закреплён и скрыт.
+    pub fn visible_servers(&self) -> impl Iterator<Item = (usize, &ServerForm)> {
+        self.servers
+            .iter()
+            .enumerate()
+            .filter(|(_, server)| !server.is_fixed())
+    }
+
+    pub fn visible_count(&self) -> usize {
+        self.visible_servers().count()
+    }
+
+    /// Текущая карточка: выбранная или первая видимая, если выбор указывает
+    /// на скрытый блок.
+    pub fn selection(&self) -> Option<(usize, &ServerForm)> {
+        self.visible_servers()
+            .find(|(index, _)| *index == self.selected)
+            .or_else(|| self.visible_servers().next())
+    }
+
+    /// Добавляет пустой сервер и открывает его для заполнения.
+    pub fn add_blank(&mut self) {
+        let index = self.servers.len();
+        self.servers.push(ServerForm::blank());
+        self.selected = index;
+        self.dirty = true;
+    }
+
+    fn select_visible_or_first(&mut self) {
+        let visible = self
+            .servers
+            .get(self.selected)
+            .is_some_and(|server| !server.is_fixed());
+        if visible {
+            return;
+        }
+        let first = self
+            .visible_servers()
+            .next()
+            .map(|(index, _)| index)
+            .unwrap_or(0);
+        self.selected = first;
     }
 
     pub fn to_raw(&mut self) {
@@ -1102,6 +1153,7 @@ impl ProxyPage {
         if index < self.servers.len() {
             self.servers.remove(index);
             self.selected = self.selected.min(self.servers.len().saturating_sub(1));
+            self.select_visible_or_first();
             self.dirty = true;
         }
     }
@@ -1398,6 +1450,48 @@ mod tests {
         assert!(text.contains("Сервер (llama-server/mlx и т.п.)"));
         assert!(text.contains("# Проксирование UI opencode (порт 4096)"));
         assert!(text.contains("events {"));
+    }
+
+    #[test]
+    fn opencode_server_is_hidden_but_kept_on_save() {
+        let layout = temp_layout();
+        std::fs::write(
+            layout.nginx_conf(),
+            include_str!("../../../docker-opencode/nginx-proxy.conf"),
+        )
+        .unwrap();
+        let mut page = ProxyPage::default();
+        page.load(&layout);
+
+        assert_eq!(page.visible_count(), 3);
+        assert!(page.servers[0].is_fixed(), "блок opencode закреплён");
+        assert_eq!(
+            page.selection().map(|(index, _)| index),
+            Some(1),
+            "выбор не должен оставаться на скрытом блоке"
+        );
+
+        page.servers[1].locations[0].host_header = form_text("example.local");
+        page.dirty = true;
+        page.save().unwrap();
+
+        let text = FileIo::read(&layout.nginx_conf()).unwrap();
+        assert!(text.contains("proxy_set_header Host example.local;"));
+        assert!(text.contains("http://opencode:4096"));
+        assert!(text.contains("# Проксирование UI opencode (порт 4096)"));
+    }
+
+    #[test]
+    fn deleting_last_visible_server_skips_the_hidden_block() {
+        let mut page = ProxyPage::default();
+        page.servers = vec![ServerForm::blank(), ServerForm::blank()];
+        page.servers[0].locations[0].proxy_pass = form_text("http://opencode:4096");
+        page.selected = 1;
+        page.pending_delete = Some(1);
+        page.confirm_delete();
+
+        assert_eq!(page.visible_count(), 0);
+        assert!(page.selection().is_none());
     }
 
     #[test]

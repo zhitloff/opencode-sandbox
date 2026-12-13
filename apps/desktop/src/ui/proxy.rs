@@ -91,10 +91,7 @@ fn top_bar(s: &State, t: Theme) -> El {
             true,
             t,
             |s: &mut State| {
-                let index = s.proxy.servers.len();
-                s.proxy.servers.push(ServerForm::blank());
-                s.proxy.selected = index;
-                s.proxy.dirty = true;
+                s.proxy.add_blank();
             },
         ));
     }
@@ -115,7 +112,7 @@ fn top_bar(s: &State, t: Theme) -> El {
 }
 
 fn editor(s: &State, t: Theme) -> El {
-    let Some(server) = s.proxy.servers.get(s.proxy.selected) else {
+    let Some((index, server)) = s.proxy.selection() else {
         return card(t)
             .child(card_title(
                 t,
@@ -135,15 +132,11 @@ fn editor(s: &State, t: Theme) -> El {
                         true,
                         t,
                         |s: &mut State| {
-                            let index = s.proxy.servers.len();
-                            s.proxy.servers.push(ServerForm::blank());
-                            s.proxy.selected = index;
-                            s.proxy.dirty = true;
+                            s.proxy.add_blank();
                         },
                     )),
             );
     };
-    let index = s.proxy.selected;
     let list = server_list(s, t);
     let detail = server_detail(s, t, server, index);
     row()
@@ -155,13 +148,15 @@ fn editor(s: &State, t: Theme) -> El {
 }
 
 fn server_list(s: &State, t: Theme) -> El {
+    let count = s.proxy.visible_count();
+    let current = s.proxy.selection().map(|(index, _)| index);
     let mut list = card(t).child(card_title(
         t,
         "Серверы",
-        &format!("{} блока server", s.proxy.servers.len()),
+        &format!("{count} {} server", block_word(count)),
     ));
-    for (index, server) in s.proxy.servers.iter().enumerate() {
-        let selected = index == s.proxy.selected;
+    for (index, server) in s.proxy.visible_servers() {
+        let selected = Some(index) == current;
         let target = server
             .locations
             .first()
@@ -207,7 +202,30 @@ fn server_list(s: &State, t: Theme) -> El {
                 )),
         );
     }
+    if s.proxy.servers.iter().any(ServerForm::is_fixed) {
+        list = list.child(
+            text("Доступ к opencode закреплён и здесь не редактируется.".to_string())
+                .font(TINY)
+                .color(t.text_secondary)
+                .wrap(),
+        );
+    }
     list
+}
+
+/// Склонение слова «блок» для подписи списка серверов.
+fn block_word(count: usize) -> &'static str {
+    let last_two = count % 100;
+    let last = count % 10;
+    if (11..=14).contains(&last_two) {
+        "блоков"
+    } else if last == 1 {
+        "блок"
+    } else if (2..=4).contains(&last) {
+        "блока"
+    } else {
+        "блоков"
+    }
 }
 
 fn server_detail(_s: &State, t: Theme, server: &ServerForm, index: usize) -> El {
