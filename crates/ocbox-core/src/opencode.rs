@@ -324,18 +324,26 @@ mod tests {
 
         let reparsed = OpencodeDocument::parse(&rendered).unwrap();
         assert_eq!(reparsed.render(), rendered);
-        assert_eq!(reparsed.providers().len(), providers.len());
+        let reparsed_providers = reparsed.providers();
+        assert_eq!(reparsed_providers.len(), providers.len());
         assert_eq!(reparsed.permissions().len(), permissions.len());
-        assert_eq!(reparsed.providers()[0].base_url, "http://proxy:1234/v1");
-        let model = reparsed
-            .root()
-            .get("providers")
-            .and_then(|value| value.get("BigMoeOnEdge"))
-            .and_then(|value| value.get("models"))
-            .and_then(|value| value.get("Qwen3.6-35B-A3B-Q4_K_M.gguf"))
-            .and_then(|value| value.get("modelID"))
-            .and_then(Value::as_str);
-        assert_eq!(model, Some("Qwen3.6-35B-A3B-Q4_K_M.gguf"));
+        assert_eq!(reparsed_providers[0].base_url, "http://proxy:1234/v1");
+        // Настройки живого конфига меняются, поэтому сравниваем данные, а не
+        // конкретные имена моделей.
+        for (before, after) in providers.iter().zip(&reparsed_providers) {
+            assert_eq!(before.id, after.id);
+            assert_eq!(before.base_url, after.base_url);
+            assert_eq!(before.models.len(), after.models.len());
+            for (before, after) in before.models.iter().zip(&after.models) {
+                assert_eq!(before.id, after.id);
+                assert_eq!(before.name, after.name);
+                assert_eq!(
+                    before.model_id, after.model_id,
+                    "modelID модели «{}» переживает round-trip",
+                    before.id
+                );
+            }
+        }
     }
 
     #[test]
@@ -357,6 +365,11 @@ mod tests {
         let reparsed = OpencodeDocument::parse(&rendered).unwrap();
         assert_eq!(reparsed.providers()[0].base_url, "http://proxy:9999/v1");
         assert_eq!(reparsed.providers()[0].models.len(), 1);
+        assert_eq!(
+            reparsed.providers()[0].models[0].model_id,
+            "local-model",
+            "modelID новой модели сохраняется"
+        );
     }
 
     #[test]
