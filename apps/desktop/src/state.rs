@@ -613,6 +613,8 @@ impl ProviderForm {
 pub struct ModelForm {
     pub id: TextEdit,
     pub name: TextEdit,
+    /// `modelID` из opencode.json. Необязателен, в таблице не показывается —
+    /// но сохранённое значение переживает правку остальных полей.
     pub model_id: TextEdit,
 }
 
@@ -625,12 +627,13 @@ impl ModelForm {
         }
     }
 
-    /// Модель из ответа сервера: ключ, имя и `modelID` совпадают.
+    /// Модель из ответа сервера: ключ и имя совпадают, `modelID` не нужен —
+    /// opencode обращается к серверу по ключу модели.
     pub fn from_remote(id: &str) -> Self {
         Self {
             id: form_text(id),
             name: form_text(id),
-            model_id: form_text(id),
+            model_id: form_text(""),
         }
     }
 }
@@ -1423,7 +1426,10 @@ mod tests {
         assert_eq!(provider.models.len(), 2);
         assert_eq!(provider.models[1].id.text, "nemotron");
         assert_eq!(provider.models[1].name.text, "nemotron");
-        assert_eq!(provider.models[1].model_id.text, "nemotron");
+        assert!(
+            provider.models[1].model_id.text.is_empty(),
+            "modelID необязателен и не записывается для новых моделей"
+        );
         assert!(
             !provider.add_model("nemotron"),
             "повторный клик ничего не меняет"

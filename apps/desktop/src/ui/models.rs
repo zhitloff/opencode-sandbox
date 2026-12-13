@@ -552,7 +552,6 @@ fn model_table(t: Theme, provider: &ProviderForm, provider_index: usize, editing
                 .padding(10.0)
                 .child(col().grow(1.3).min_w(0.0).child(table_head(t, "ID модели")))
                 .child(col().grow(1.0).min_w(0.0).child(table_head(t, "Имя")))
-                .child(col().grow(1.0).min_w(0.0).child(table_head(t, "modelID")))
                 .child(col().w(84.0).child(table_head(t, "Действия"))),
         )
         .child(divider(t));
@@ -571,7 +570,7 @@ fn model_table(t: Theme, provider: &ProviderForm, provider_index: usize, editing
     table
 }
 
-/// Строка таблицы: три поля модели в ряд и удаление справа.
+/// Строка таблицы: ID и имя модели, удаление справа.
 fn model_table_row(
     t: Theme,
     model: &ModelForm,
@@ -602,16 +601,6 @@ fn model_table_row(
             editing,
             rune::edit_access(move |s: &mut State| {
                 &mut s.models.providers[provider_index].models[model_index].name
-            }),
-        )))
-        .child(col().grow(1.0).min_w(0.0).child(table_cell(
-            t,
-            "modelID",
-            &model.model_id,
-            "имя модели на сервере",
-            editing,
-            rune::edit_access(move |s: &mut State| {
-                &mut s.models.providers[provider_index].models[model_index].model_id
             }),
         )))
         .child(col().w(84.0).center_y().child(button(
