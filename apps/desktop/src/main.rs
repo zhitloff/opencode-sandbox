@@ -125,7 +125,7 @@ fn main() {
 mod tests {
     use super::*;
     use crate::state::{
-        DeleteTarget, EditorMode, ModelForm, PermissionForm, ProviderForm, RemoteModels,
+        DeleteTarget, EditorMode, ModelForm, PermissionForm, ProviderForm, RemoteModels, ServerForm,
     };
     use rune::{Env, Runtime};
 
@@ -388,6 +388,44 @@ mod tests {
         );
         assert_eq!(provider.models[1].id.text, "fresh-model");
         assert!(rt.state.models.dirty, "добавление ждёт сохранения");
+    }
+
+    #[test]
+    fn server_fields_are_locked_until_edit() {
+        let mut rt = runtime();
+        rt.state.section = Section::Proxy;
+        let mut server = ServerForm::blank();
+        server.editing = false;
+        rt.state.proxy.servers = vec![server];
+        rt.state.proxy.selected = 0;
+        rt.state.proxy.dirty = false;
+        rt.frame(0.0);
+
+        assert!(!rt.state.proxy.servers[0].editing);
+        assert!(
+            rt.try_focus_by_role("textbox", "listen").is_err(),
+            "listen закрыт до «Редактировать»"
+        );
+        let add = rt
+            .find_by_role("button", "Добавить location")
+            .expect("add location button");
+        assert!(add.disabled, "«Добавить location» выключена до правки");
+
+        rt.click_by_role("button", "Редактировать");
+        rt.frame(0.0);
+        assert!(rt.state.proxy.servers[0].editing);
+        let add = rt
+            .find_by_role("button", "Добавить location")
+            .expect("add location button");
+        assert!(!add.disabled);
+
+        rt.click_by_role("button", "Добавить location");
+        assert_eq!(rt.state.proxy.servers[0].locations.len(), 2);
+        assert!(rt.state.proxy.dirty, "новый location ждёт «Сохранить»");
+
+        rt.click_by_role("button", "Готово");
+        assert!(!rt.state.proxy.servers[0].editing);
+        assert!(rt.state.proxy.dirty, "правки остаются до сохранения");
     }
 
     #[test]

@@ -241,6 +241,28 @@ pub fn text_area<S: PageDirty + 'static>(
         )
 }
 
+/// Многострочное поле только для просмотра: значение видно целиком, но правка —
+/// лишь после перехода в режим редактирования.
+pub fn readonly_text_area(t: Theme, label: &str, edit: &TextEdit, min_height: f32) -> El {
+    col()
+        .w_full()
+        .gap(5.0)
+        .child(text(label.to_string()).font(TINY).color(t.text_secondary))
+        .child(
+            text_input(edit, MONO)
+                .label(label.to_string())
+                .min_h(min_height)
+                .return_inserts_newline(true)
+                .padding(10.0)
+                .radius(7.0)
+                .fill(t.control_track)
+                .border(1.0, t.card_border)
+                .border_layout()
+                .color(t.text)
+                .read_only(true),
+        )
+}
+
 pub fn card(t: Theme) -> El {
     col()
         .w_full()
@@ -527,8 +549,30 @@ pub fn toggle_row<S: 'static>(
     label: &str,
     hint: &str,
     value: bool,
+    enabled: bool,
     on_press: impl Fn(&mut S) + 'static,
 ) -> El {
+    let mut toggle = el()
+        .key(format!("toggle-{label}"))
+        .size(36.0, 20.0)
+        .radius(10.0)
+        .focusable(enabled)
+        .role("switch")
+        .label(label.to_string())
+        .checked(value)
+        .disabled(!enabled)
+        .fill(if value { accent() } else { t.control_off })
+        .child(
+            el().size(16.0, 16.0)
+                .radius(8.0)
+                .fill(Color::WHITE)
+                .absolute(if value { 18.0 } else { 2.0 }, 2.0),
+        );
+    if enabled {
+        toggle = toggle.on_press(on_press);
+    } else {
+        toggle = toggle.opacity(0.45);
+    }
     row()
         .w_full()
         .justify_between()
@@ -544,23 +588,7 @@ pub fn toggle_row<S: 'static>(
                 .child(text(label.to_string()).font(SMALL).color(t.text))
                 .child(text(hint.to_string()).font(TINY).color(t.text_secondary)),
         )
-        .child(
-            el().key(format!("toggle-{label}"))
-                .size(36.0, 20.0)
-                .radius(10.0)
-                .focusable(true)
-                .role("switch")
-                .label(label.to_string())
-                .checked(value)
-                .fill(if value { accent() } else { t.control_off })
-                .on_press(on_press)
-                .child(
-                    el().size(16.0, 16.0)
-                        .radius(8.0)
-                        .fill(Color::WHITE)
-                        .absolute(if value { 18.0 } else { 2.0 }, 2.0),
-                ),
-        )
+        .child(toggle)
 }
 
 pub fn muted(t: Theme, value: &str) -> El {

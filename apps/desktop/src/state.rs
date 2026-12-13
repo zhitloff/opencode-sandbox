@@ -926,6 +926,8 @@ pub struct ProxyPage {
 }
 
 pub struct ServerForm {
+    /// Поля открыты для правки только после нажатия «Редактировать».
+    pub editing: bool,
     pub origin: Option<ocbox_core::Directive>,
     pub listen: TextEdit,
     pub server_name: TextEdit,
@@ -936,6 +938,8 @@ pub struct ServerForm {
 impl ServerForm {
     pub fn blank() -> Self {
         Self {
+            // Новый сервер сразу ждёт заполнения.
+            editing: true,
             origin: None,
             listen: form_text("8080"),
             server_name: form_text("localhost"),
@@ -1118,6 +1122,7 @@ impl From<ServerVm> for ServerForm {
     fn from(server: ServerVm) -> Self {
         let origin = server.origin().cloned();
         Self {
+            editing: false,
             origin,
             listen: form_text(&server.listen),
             server_name: form_text(&server.server_name),

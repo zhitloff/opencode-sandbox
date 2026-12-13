@@ -211,56 +211,91 @@ fn server_list(s: &State, t: Theme) -> El {
 }
 
 fn server_detail(_s: &State, t: Theme, server: &ServerForm, index: usize) -> El {
+    let editing = server.editing;
+    let toggle = if editing {
+        button("Готово", ButtonKind::Primary, true, t, move |s: &mut State| {
+            if let Some(server) = s.proxy.servers.get_mut(index) {
+                server.editing = false;
+            }
+        })
+    } else {
+        button(
+            "Редактировать",
+            ButtonKind::Secondary,
+            true,
+            t,
+            move |s: &mut State| {
+                if let Some(server) = s.proxy.servers.get_mut(index) {
+                    server.editing = true;
+                }
+            },
+        )
+    };
+
     let mut detail = card(t)
         .child(
             row()
                 .w_full()
                 .justify_between()
                 .center_y()
+                .gap(12.0)
                 .child(card_title(
                     t,
                     "Блок server",
-                    "Порт на хосте и имя сервера, которое ждёт nginx.",
-                ))
-                .child(button(
-                    "Удалить",
-                    ButtonKind::Danger,
-                    true,
-                    t,
-                    move |s: &mut State| {
-                        if index < s.proxy.servers.len() {
-                            s.proxy.servers.remove(index);
-                            s.proxy.selected = s
-                                .proxy
-                                .selected
-                                .min(s.proxy.servers.len().saturating_sub(1));
-                            s.proxy.dirty = true;
-                        }
+                    if editing {
+                        "Поля открыты для правки — изменения вступят в силу после сохранения."
+                    } else {
+                        "Порт на хосте и имя сервера, которое ждёт nginx. Чтобы изменить, нажмите «Редактировать»."
                     },
-                )),
+                ))
+                .child(
+                    row()
+                        .gap(8.0)
+                        .center_y()
+                        .child(toggle)
+                        .child(button(
+                            "Удалить",
+                            ButtonKind::Danger,
+                            true,
+                            t,
+                            move |s: &mut State| {
+                                if index < s.proxy.servers.len() {
+                                    s.proxy.servers.remove(index);
+                                    s.proxy.selected = s
+                                        .proxy
+                                        .selected
+                                        .min(s.proxy.servers.len().saturating_sub(1));
+                                    s.proxy.dirty = true;
+                                }
+                            },
+                        )),
+                ),
         )
         .child(two_fields(
-            field(
+            form_field(
                 t,
                 "listen",
                 &server.listen,
                 "4096",
+                editing,
                 rune::edit_access(move |s: &mut State| &mut s.proxy.servers[index].listen),
             ),
-            field(
+            form_field(
                 t,
                 "server_name",
                 &server.server_name,
                 "localhost",
+                editing,
                 rune::edit_access(move |s: &mut State| &mut s.proxy.servers[index].server_name),
             ),
         ))
-        .child(text_area(
+        .child(form_area(
             t,
             "Доп. директивы server",
             &server.extra,
             "client_max_body_size 10m;",
             80.0,
+            editing,
             rune::edit_access(move |s: &mut State| &mut s.proxy.servers[index].extra),
         ))
         .child(divider(t))
@@ -277,7 +312,7 @@ fn server_detail(_s: &State, t: Theme, server: &ServerForm, index: usize) -> El 
                 .child(button(
                     "Добавить location",
                     ButtonKind::Secondary,
-                    true,
+                    editing,
                     t,
                     move |s: &mut State| {
                         if let Some(server) = s.proxy.servers.get_mut(index) {
@@ -296,10 +331,49 @@ fn server_detail(_s: &State, t: Theme, server: &ServerForm, index: usize) -> El 
         );
     } else {
         for (location_index, location) in server.locations.iter().enumerate() {
-            detail = detail.child(location_card(t, location, index, location_index));
+            detail = detail.child(location_card(
+                t,
+                location,
+                index,
+                location_index,
+                editing,
+            ));
         }
     }
     detail
+}
+
+/// Поле блока server: в режиме просмотра значение доступно только для чтения.
+fn form_field(
+    t: Theme,
+    label: &str,
+    edit: &rune::TextEdit,
+    placeholder: &str,
+    editable: bool,
+    access: impl for<'a> Fn(&'a mut State) -> &'a mut rune::TextEdit + 'static,
+) -> El {
+    if editable {
+        field(t, label, edit, placeholder, access)
+    } else {
+        readonly_field(t, label, edit)
+    }
+}
+
+/// Многострочное поле блока server с той же блокировкой до «Редактировать».
+fn form_area(
+    t: Theme,
+    label: &str,
+    edit: &rune::TextEdit,
+    placeholder: &str,
+    min_height: f32,
+    editable: bool,
+    access: impl for<'a> Fn(&'a mut State) -> &'a mut rune::TextEdit + 'static,
+) -> El {
+    if editable {
+        text_area(t, label, edit, placeholder, min_height, access)
+    } else {
+        readonly_text_area(t, label, edit, min_height)
+    }
 }
 
 fn location_card(
@@ -307,6 +381,7 @@ fn location_card(
     location: &LocationForm,
     server_index: usize,
     location_index: usize,
+    editing: bool,
 ) -> El {
     flat_card(t)
         .child(
@@ -322,7 +397,7 @@ fn location_card(
                 .child(button(
                     "Удалить",
                     ButtonKind::Ghost,
-                    true,
+                    editing,
                     t,
                     move |s: &mut State| {
                         if let Some(server) = s.proxy.servers.get_mut(server_index) {
@@ -335,30 +410,33 @@ fn location_card(
                 )),
         )
         .child(two_fields(
-            field(
+            form_field(
                 t,
                 "Путь",
                 &location.path,
                 "/",
+                editing,
                 rune::edit_access(move |s: &mut State| {
                     &mut s.proxy.servers[server_index].locations[location_index].path
                 }),
             ),
-            field(
+            form_field(
                 t,
                 "proxy_pass",
                 &location.proxy_pass,
                 "http://host.docker.internal:1234",
+                editing,
                 rune::edit_access(move |s: &mut State| {
                     &mut s.proxy.servers[server_index].locations[location_index].proxy_pass
                 }),
             ),
         ))
-        .child(field(
+        .child(form_field(
             t,
             "Заголовок Host",
             &location.host_header,
             "$host",
+            editing,
             rune::edit_access(move |s: &mut State| {
                 &mut s.proxy.servers[server_index].locations[location_index].host_header
             }),
@@ -373,6 +451,7 @@ fn location_card(
                     "HTTP/1.1",
                     "Нужен llama-server и некоторым локальным API.",
                     location.http_version_11,
+                    editing,
                     move |s: &mut State| {
                         if let Some(location) = s
                             .proxy
@@ -390,6 +469,7 @@ fn location_card(
                     "Без буферизации",
                     "Стриминг ответов модели без задержки.",
                     location.buffering_off,
+                    editing,
                     move |s: &mut State| {
                         if let Some(location) = s
                             .proxy
@@ -403,12 +483,13 @@ fn location_card(
                     },
                 )),
         )
-        .child(text_area(
+        .child(form_area(
             t,
             "Доп. директивы location",
             &location.extra,
             "proxy_read_timeout 3600s;",
             70.0,
+            editing,
             rune::edit_access(move |s: &mut State| {
                 &mut s.proxy.servers[server_index].locations[location_index].extra
             }),
