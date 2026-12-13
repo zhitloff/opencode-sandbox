@@ -1,0 +1,47 @@
+services:
+  opencode:
+    # Собираем свой образ на полноценном Linux (см. Dockerfile), а не тянем
+    # урезанный ghcr.io/anomalyco/opencode (Alpine без git/python/node/...).
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        OPENCODE_VERSION: "latest"
+    image: opencode-dev:latest
+    container_name: opencode
+    command: serve --hostname 0.0.0.0 --port 4096
+    volumes:
+      # !!! Пути задаются в .env (WORKSPACE, OPENCODE_CONFIG, OPENCODE_DATA) !!!
+      - "${WORKSPACE:?Укажите WORKSPACE в файле .env}:/workspace"
+      # Конфигурация opencode (auth.json, глобальные настройки) — каталог на диске хоста.
+      - "${OPENCODE_CONFIG:?Укажите OPENCODE_CONFIG в файле .env}:/root/.config/opencode"
+      # База данных opencode (opencode.db, SQLite) и логи — каталог на диске хоста.
+      - "${OPENCODE_DATA:?Укажите OPENCODE_DATA в файле .env}:/root/.local/share/opencode"
+      - ./opencode.json:/root/.config/opencode/opencode.json:ro
+    working_dir: /workspace
+    tty: true
+    stdin_open: true
+    # Убираем ports — прокси будет пробрасывать
+    networks:
+      - isolated_network  # Только внутренняя сеть, без доступа к хосту
+
+  proxy:
+    image: nginx:alpine
+    container_name: opencode-proxy
+    restart: unless-stopped
+    depends_on:
+      - opencode
+    ports:
+      - "4096:4096"  # Пробрасываем только UI на хост
+    volumes:
+      - ./nginx-proxy.conf:/etc/nginx/nginx.conf:ro
+    networks:
+      - isolated_network  # Для связи с opencode
+      - host_network      # Для доступа к хосту (LM Studio)
+
+networks:
+  isolated_network:
+    driver: bridge
+    internal: true  # Блокирует интернет для opencode
+  host_network:
+    driver: bridge  # Обычная сеть с доступом к хосту

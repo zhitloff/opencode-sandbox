@@ -1,0 +1,125 @@
+# OpenCode Sandbox (Rust)
+
+Дружелюбная desktop-оболочка для [`opencode-proxy-docker`](../opencode-proxy-docker):
+opencode работает в Docker с изолированной сетью, а приложение помогает настроить
+`nginx-proxy.conf`, `opencode.json`, `.env` и управлять контейнерами.
+
+Проект — переосмысление JavaFX-версии: ядро (раскладка проекта, парсеры nginx и
+`.env`, документ `opencode.json`, запуск docker compose) перенесено без UI, а
+интерфейс написан заново на Rust с библиотекой [Rune](https://github.com/anomalyco/rune)
+— той же, что использует [opencode-rune](https://github.com/anomalyco/opencode-rune).
+
+## Что нового в интерфейсе
+
+Вместо редактора «как в IDE» с плотными формами и вкладками:
+
+- **Обзор** — большой статус окружения, быстрые действия, ключевые цифры и
+  проверка перед запуском в одном месте.
+- **Docker** — понятные карточки сервисов, безопасные действия, проверки
+  `compose`/`nginx -t`, логи и пароль UI в один клик.
+- **Модели** — провайдеры слева, настройки справа; модели и правила доступа
+  редактируются в карточках, JSON-режим остаётся для сложных случаев.
+- **Прокси** — серверы и location с человеческими подписями и переключателями
+  HTTP/1.1 и буферизации; `nginx.conf` доступен целиком.
+- **.env** — отдельная карточка рабочего каталога с проверкой существования и
+  аккуратный список переменных.
+- Тёмная и светлая темы, спокойные акценты, строка состояния с последним
+  сообщением, `⌘/Ctrl + S` для сохранения и `⌘/Ctrl + 1…5` для разделов.
+
+Слева — навигация, сверху — заголовок раздела и сохранение, снизу — статус.
+Всё, что можно проверить до запуска, показывается подсказками, а не молчаливыми
+ошибками.
+
+## Структура
+
+```
+opencode-sandbox/
+├── apps/desktop/           # Rune UI (Rust, один бинарник)
+│   └── src/
+│       ├── main.rs         # AppSpec, сцены для headless-снимков
+│       ├── state.rs        # состояние, загрузка/сохранение, фоновые задачи
+│       └── ui/             # оболочка и страницы (обзор, docker, модели, прокси, .env)
+├── crates/ocbox-core/      # ядро без UI
+│   └── src/
+│       ├── config.rs       # ProjectLayout, FileIo, встроенные шаблоны
+│       ├── env.rs          # .env с комментариями и пустыми строками
+│       ├── nginx/          # лексер, парсер, принтер и view-модели nginx
+│       ├── opencode.rs     # opencode.json поверх serde_json (неизвестные ключи живут)
+│       └── docker.rs       # docker compose, ps, логи, EnvironmentState, пароль
+├── docker-opencode/        # управляемый проект (копия opencode-proxy-docker)
+├── packaging/              # иконка: SVG-исходник, ICNS и PNG для окна
+└── Cargo.toml              # workspace; Rune прибит к тому же rev, что в opencode-rune
+```
+
+`docker-opencode/` встроен в бинарник через `include_bytes!`: если рядом нет этой
+папки, приложение развернёт её в `~/.ocbox/docker-opencode`. Каталог проекта можно
+переопределить переменной `OCBOX_PROJECT`.
+
+## Требования
+
+- Rust 1.99+ (edition 2024). В репозитории закреплён `1.100.1`.
+- Docker Desktop с `docker compose`.
+- macOS, Windows или Linux с GPU, поддерживаемой Rune (Metal, DX12, Vulkan).
+  Для headless-снимков GPU и дисплей не нужны.
+
+## Запуск
+
+```bash
+cargo run -p opencode-sandbox
+```
+
+Первый запуск создаёт `docker-opencode/.env` из `.env.example` и подставляет
+`WORKSPACE=~/.opencode-sandbox/workspace`. Каталоги конфигурации и данных
+opencode (`OPENCODE_CONFIG`, `OPENCODE_DATA`) тоже создаются автоматически.
+
+## Тесты
+
+```bash
+cargo test
+```
+
+`ocbox-core` проверяет round-trip реальных `nginx-proxy.conf` и `.env.example`,
+сохранение комментариев при правке, неизвестные ключи `opencode.json`, разбор
+`docker compose ps`, состояние контейнеров и извлечение пароля из логов.
+UI-тесты Rune проверяют навигацию и переключение темы без открытия окна.
+
+## Снимки UI
+
+Debug-сборка Rune умеет рендерить сцены в PNG без дисплея:
+
+```bash
+cargo run -p opencode-sandbox -- --snap /tmp/overview.png --scene overview --settle
+cargo run -p opencode-sandbox -- --snap /tmp/docker.png   --scene docker   --settle
+cargo run -p opencode-sandbox -- --snap /tmp/models.png   --scene models   --settle
+cargo run -p opencode-sandbox -- --snap /tmp/proxy.png    --scene proxy    --settle
+cargo run -p opencode-sandbox -- --snap /tmp/env.png      --scene env      --settle
+cargo run -p opencode-sandbox -- --snap /tmp/light.png    --scene light    --settle
+cargo run -p opencode-sandbox -- --snap /tmp/raw.png      --scene raw      --settle
+```
+
+Сцены: `overview`, `docker`, `models`, `proxy`, `env`, `light`, `raw`, `password`,
+`offline`.
+
+## Как это работает
+
+- Все изменения в формах живут в состоянии страницы и попадают в файл только по
+  «Сохранить» (или `⌘/Ctrl + S`). Запись идёт на месте, без rename, чтобы не
+  ломать bind-mount отдельных файлов в Docker.
+- Формы прокси хранят исходный узел nginx, поэтому комментарии и неизвестные
+  директивы переживают сохранение. Верхнеуровневые блоки вроде `stream` не
+  трогаются.
+- `opencode.json` редактируется поверх дерева `serde_json` с сохранением порядка
+  ключей: приложение меняет только провайдеров, модели и права, остальное
+  возвращает как было.
+- Docker-команды выполняются в фоновых задачах Rune; состояние обновляется
+  событиями, а опрос `docker compose ps` идёт раз в три секунды и коммитит UI
+  только при изменениях.
+- Пароль UI ищется в логах (`server password …`) и копируется в буфер.
+
+## Ограничения
+
+- Форма nginx переписывает управляемые директивы в каноническом порядке
+  (`proxy_pass`, заголовки, флаги). Для нестандартных конфигураций есть режим
+  `nginx.conf`.
+- Приложение не меняет `docker-compose.yml`: изоляция сети — суть решения.
+- UI не запускает LM Studio/локальные модели, только настраивает прокси.

@@ -1,0 +1,19 @@
+//! Platform-independent core for OpenCode Sandbox: project layout, config
+//! documents, nginx, opencode.json and docker compose.
+
+pub mod config;
+pub mod docker;
+pub mod env;
+pub mod nginx;
+pub mod opencode;
+
+pub use config::{
+    ConfigError, FileIo, ProjectLayout, default_opencode_config_dir, default_opencode_data_dir,
+    default_workspace_dir,
+};
+pub use docker::{
+    CommandResult, ContainerStatus, DockerService, EnvironmentState, LogParser, LogStream, PsResult,
+};
+pub use env::{EnvDocument, EnvEntry};
+pub use nginx::{Directive, LocationVm, NginxDocument, NginxParseException, ServerVm};
+pub use opencode::{Model, OpencodeDocument, Permission, Provider};

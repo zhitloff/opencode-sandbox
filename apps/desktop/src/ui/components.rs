@@ -1,0 +1,416 @@
+//! Small design-system helpers shared by every page.
+
+use rune::tok::{TextStyle, Theme};
+use rune::{Color, El, TextEdit, col, el, row, text, text_input};
+
+pub const HERO: TextStyle = TextStyle::new(28.0, 700.0);
+pub const H1: TextStyle = TextStyle::new(20.0, 650.0);
+pub const H2: TextStyle = TextStyle::new(15.0, 650.0);
+pub const BODY: TextStyle = TextStyle::new(13.0, 400.0);
+pub const SMALL: TextStyle = TextStyle::new(12.0, 450.0);
+pub const TINY: TextStyle = TextStyle::new(11.0, 500.0);
+pub const MONO: TextStyle = TextStyle::new(12.0, 400.0).mono();
+pub const MONO_SMALL: TextStyle = TextStyle::new(11.0, 400.0).mono();
+
+pub fn accent() -> Color {
+    hex("#3B5CF6")
+}
+
+pub fn accent_soft() -> Color {
+    accent().alpha(0.14)
+}
+
+pub fn good() -> Color {
+    hex("#22C55E")
+}
+
+pub fn warn() -> Color {
+    hex("#F59E0B")
+}
+
+pub fn danger() -> Color {
+    hex("#EF4444")
+}
+
+pub fn hex(value: &str) -> Color {
+    rune::hex(value).unwrap_or(Color::WHITE)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ButtonKind {
+    Primary,
+    Secondary,
+    Ghost,
+    Danger,
+    Subtle,
+}
+
+pub fn button<S: 'static>(
+    label: &str,
+    kind: ButtonKind,
+    enabled: bool,
+    t: Theme,
+    on_press: impl Fn(&mut S) + 'static,
+) -> El {
+    let element = button_element(label, kind, enabled, t);
+    if enabled {
+        element.on_press(on_press)
+    } else {
+        element.opacity(0.45)
+    }
+}
+
+pub fn button_tx<S: 'static>(
+    label: &str,
+    kind: ButtonKind,
+    enabled: bool,
+    t: Theme,
+    on_press: impl Fn(&mut S, &mut rune::Tx) + 'static,
+) -> El {
+    let element = button_element(label, kind, enabled, t);
+    if enabled {
+        element.on_press(on_press)
+    } else {
+        element.opacity(0.45)
+    }
+}
+
+fn button_element(label: &str, kind: ButtonKind, enabled: bool, t: Theme) -> El {
+    let (bg, fg, border) = if !enabled {
+        (t.control_track, t.text_secondary, None)
+    } else {
+        match kind {
+            ButtonKind::Primary => (accent(), Color::WHITE, None),
+            ButtonKind::Secondary => (t.card, t.text, Some(t.card_border)),
+            ButtonKind::Ghost => (Color::TRANSPARENT, t.text_secondary, None),
+            ButtonKind::Danger => (danger().alpha(0.14), danger(), Some(danger().alpha(0.3))),
+            ButtonKind::Subtle => (t.control_track, t.text, None),
+        }
+    };
+    let hover = match kind {
+        ButtonKind::Primary => hex("#4F6DF7"),
+        ButtonKind::Danger => danger().alpha(0.22),
+        _ => t.hover,
+    };
+    let press = match kind {
+        ButtonKind::Primary => hex("#3450D8"),
+        _ => t.press,
+    };
+    let mut element = el()
+        .px(14.0)
+        .py(7.0)
+        .min_h(34.0)
+        .radius(8.0)
+        .center()
+        .focusable(enabled)
+        .role("button")
+        .label(label.to_string())
+        .fill(bg)
+        .hover_fill(hover)
+        .press_fill(press)
+        .child(text(label.to_string()).font(SMALL).color(fg));
+    if let Some(border) = border {
+        element = element.border(1.0, border).border_layout();
+    }
+    element
+}
+
+pub fn field<S: 'static>(
+    t: Theme,
+    label: &str,
+    edit: &TextEdit,
+    placeholder: &str,
+    on_edit: impl for<'a> Fn(&'a mut S) -> &'a mut TextEdit + 'static,
+) -> El {
+    col()
+        .w_full()
+        .gap(5.0)
+        .child(text(label.to_string()).font(TINY).color(t.text_secondary))
+        .child(
+            text_input(edit, BODY)
+                .single_line()
+                .placeholder(placeholder.to_string(), t.text_secondary.alpha(0.55))
+                .min_h(36.0)
+                .px(10.0)
+                .radius(7.0)
+                .fill(t.bg)
+                .border(1.0, t.card_border)
+                .border_layout()
+                .color(t.text)
+                .caret_color(accent())
+                .on_edit(on_edit),
+        )
+}
+
+pub fn text_area<S: 'static>(
+    t: Theme,
+    label: &str,
+    edit: &TextEdit,
+    placeholder: &str,
+    min_height: f32,
+    on_edit: impl for<'a> Fn(&'a mut S) -> &'a mut TextEdit + 'static,
+) -> El {
+    col()
+        .w_full()
+        .gap(5.0)
+        .child(text(label.to_string()).font(TINY).color(t.text_secondary))
+        .child(
+            text_input(edit, MONO)
+                .placeholder(placeholder.to_string(), t.text_secondary.alpha(0.55))
+                .min_h(min_height)
+                .return_inserts_newline(true)
+                .padding(10.0)
+                .radius(7.0)
+                .fill(t.bg)
+                .border(1.0, t.card_border)
+                .border_layout()
+                .color(t.text)
+                .caret_color(accent())
+                .on_edit(on_edit),
+        )
+}
+
+pub fn card(t: Theme) -> El {
+    col()
+        .w_full()
+        .gap(12.0)
+        .padding(18.0)
+        .radius(12.0)
+        .fill(t.card)
+        .border(1.0, t.card_border)
+        .border_layout()
+}
+
+pub fn two_fields(left: El, right: El) -> El {
+    row()
+        .w_full()
+        .gap(12.0)
+        .items_start()
+        .child(col().grow(1.0).min_w(0.0).child(left))
+        .child(col().grow(1.0).min_w(0.0).child(right))
+}
+
+pub fn code_area<S: 'static>(
+    t: Theme,
+    edit: &TextEdit,
+    placeholder: &str,
+    min_height: f32,
+    on_edit: impl for<'a> Fn(&'a mut S) -> &'a mut TextEdit + 'static,
+) -> El {
+    text_input(edit, MONO)
+        .placeholder(placeholder.to_string(), t.text_secondary.alpha(0.55))
+        .min_h(min_height)
+        .return_inserts_newline(true)
+        .padding(12.0)
+        .radius(9.0)
+        .fill(t.bg)
+        .border(1.0, t.card_border)
+        .border_layout()
+        .color(t.text)
+        .caret_color(accent())
+        .on_edit(on_edit)
+}
+
+pub fn flat_card(t: Theme) -> El {
+    col()
+        .w_full()
+        .gap(10.0)
+        .padding(14.0)
+        .radius(10.0)
+        .fill(t.control_track)
+}
+
+pub fn card_title(t: Theme, title: &str, subtitle: &str) -> El {
+    col()
+        .w_full()
+        .min_w(0.0)
+        .shrink()
+        .gap(3.0)
+        .child(text(title.to_string()).font(H2).color(t.text))
+        .child(
+            text(subtitle.to_string())
+                .font(SMALL)
+                .color(t.text_secondary)
+                .wrap(),
+        )
+}
+
+pub fn pill(_t: Theme, label: &str, color: Color) -> El {
+    row()
+        .px(9.0)
+        .py(4.0)
+        .radius(999.0)
+        .gap(6.0)
+        .center_y()
+        .w_fit()
+        .fill(color.alpha(0.14))
+        .child(el().size(6.0, 6.0).radius(3.0).fill(color))
+        .child(text(label.to_string()).font(TINY).color(color))
+}
+
+pub fn stat_tile(t: Theme, label: &str, value: &str, hint: &str) -> El {
+    col()
+        .grow(1.0)
+        .min_w(0.0)
+        .gap(5.0)
+        .padding(14.0)
+        .radius(10.0)
+        .fill(t.control_track)
+        .child(text(label.to_string()).font(TINY).color(t.text_secondary))
+        .child(text(value.to_string()).font(H1).color(t.text).truncate())
+        .child(
+            text(hint.to_string())
+                .font(SMALL)
+                .color(t.text_secondary)
+                .truncate(),
+        )
+}
+
+pub fn divider(t: Theme) -> El {
+    el().w_full().h(1.0).fill(t.separator)
+}
+
+pub fn segment<S: 'static>(
+    t: Theme,
+    label: &str,
+    active: bool,
+    on_press: impl Fn(&mut S) + 'static,
+) -> El {
+    el().px(12.0)
+        .py(6.0)
+        .radius(7.0)
+        .center()
+        .focusable(true)
+        .role("tab")
+        .label(label.to_string())
+        .fill(if active { t.card } else { Color::TRANSPARENT })
+        .hover_fill(if active { t.card } else { t.hover })
+        .on_press(on_press)
+        .child(text(label.to_string()).font(SMALL).color(if active {
+            t.text
+        } else {
+            t.text_secondary
+        }))
+}
+
+pub fn segmented(t: Theme, children: impl IntoIterator<Item = El>) -> El {
+    row()
+        .w_fit()
+        .gap(2.0)
+        .padding(3.0)
+        .radius(9.0)
+        .fill(t.control_track)
+        .children(children)
+}
+
+pub fn warning_row(t: Theme, message: &str) -> El {
+    row()
+        .w_full()
+        .gap(9.0)
+        .center_y()
+        .padding(10.0)
+        .radius(8.0)
+        .fill(warn().alpha(0.12))
+        .child(el().size(6.0, 6.0).radius(3.0).fill(warn()))
+        .child(
+            text(message.to_string())
+                .font(SMALL)
+                .color(t.text)
+                .wrap()
+                .shrink(),
+        )
+}
+
+pub fn error_row(t: Theme, message: &str) -> El {
+    row()
+        .w_full()
+        .gap(9.0)
+        .center_y()
+        .padding(10.0)
+        .radius(8.0)
+        .fill(danger().alpha(0.12))
+        .child(el().size(6.0, 6.0).radius(3.0).fill(danger()))
+        .child(
+            text(message.to_string())
+                .font(SMALL)
+                .color(t.text)
+                .wrap()
+                .shrink(),
+        )
+}
+
+pub fn success_row(t: Theme, message: &str) -> El {
+    row()
+        .w_full()
+        .gap(9.0)
+        .center_y()
+        .padding(10.0)
+        .radius(8.0)
+        .fill(good().alpha(0.12))
+        .child(el().size(6.0, 6.0).radius(3.0).fill(good()))
+        .child(
+            text(message.to_string())
+                .font(SMALL)
+                .color(t.text)
+                .wrap()
+                .shrink(),
+        )
+}
+
+pub fn toggle_row<S: 'static>(
+    t: Theme,
+    label: &str,
+    hint: &str,
+    value: bool,
+    on_press: impl Fn(&mut S) + 'static,
+) -> El {
+    row()
+        .w_full()
+        .justify_between()
+        .center_y()
+        .gap(16.0)
+        .padding(10.0)
+        .radius(8.0)
+        .fill(t.control_track)
+        .child(
+            col()
+                .gap(2.0)
+                .shrink()
+                .child(text(label.to_string()).font(SMALL).color(t.text))
+                .child(text(hint.to_string()).font(TINY).color(t.text_secondary)),
+        )
+        .child(
+            el().key(format!("toggle-{label}"))
+                .size(36.0, 20.0)
+                .radius(10.0)
+                .focusable(true)
+                .role("switch")
+                .label(label.to_string())
+                .checked(value)
+                .fill(if value { accent() } else { t.control_off })
+                .on_press(on_press)
+                .child(
+                    el().size(16.0, 16.0)
+                        .radius(8.0)
+                        .fill(Color::WHITE)
+                        .absolute(if value { 18.0 } else { 2.0 }, 2.0),
+                ),
+        )
+}
+
+pub fn muted(t: Theme, value: &str) -> El {
+    text(value.to_string()).font(SMALL).color(t.text_secondary)
+}
+
+/// Marks the owning page dirty whenever a field is edited.
+pub fn touch<S: 'static>(element: El, dirty: impl Fn(&mut S) + 'static) -> El {
+    element.on_input_change(move |s: &mut S, _tx| dirty(s))
+}
+
+pub fn path_text(t: Theme, value: &str) -> El {
+    text(value.to_string())
+        .font(MONO_SMALL)
+        .color(t.text_secondary)
+        .truncate_middle()
+        .shrink()
+}

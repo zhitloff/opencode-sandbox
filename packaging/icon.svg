@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" fill="none">
+  <!--
+    Иконка OpenCode Sandbox: знак OpenCode (пропорции 4:5, как в брендбуке)
+    на синем фоне — фирменный link blue OpenCode #3B5CF6.
+    Внутренняя плашка знака — тот же белый с прозрачностью 28%, как в тёмной
+    версии логотипа OpenCode.
+  -->
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="#3B5CF6"/>
+  <g transform="translate(312 262) scale(1.6666667)">
+    <path d="M180 240H60V120H180V240Z" fill="#FFFFFF" fill-opacity="0.28"/>
+    <path fill-rule="evenodd" clip-rule="evenodd"
+          d="M180 60H60V240H180V60ZM240 300H0V0H240V300Z" fill="#FFFFFF"/>
+  </g>
+</svg>

@@ -1,0 +1,151 @@
+//! OpenCode Sandbox — a friendly desktop shell for opencode in an isolated
+//! docker network. UI is built with Rune (the library used by opencode-rune).
+
+#![forbid(unsafe_code)]
+
+mod state;
+mod ui;
+
+use ocbox_core::ContainerStatus;
+use rune::{App, AppSpec, Cx, El};
+use state::{Section, State};
+
+fn view(s: &State, cx: &mut Cx<State>) -> El {
+    ui::view(s, cx)
+}
+
+fn demo_containers(s: &mut State) {
+    s.docker.error = None;
+    s.docker.containers = vec![
+        ContainerStatus {
+            service: "opencode".into(),
+            name: "opencode".into(),
+            state: "running".into(),
+            status: "Up 12 minutes".into(),
+            ports: "4096→4096/tcp".into(),
+        },
+        ContainerStatus {
+            service: "proxy".into(),
+            name: "opencode-proxy".into(),
+            state: "running".into(),
+            status: "Up 12 minutes".into(),
+            ports: "4096→4096/tcp".into(),
+        },
+    ];
+}
+
+fn demo_logs() -> String {
+    [
+        "opencode  | server listening on http://0.0.0.0:4096",
+        "opencode  | server password oIqQuLteybdE3wZ4BL6CobW-9geOKiqilLiBtlZtWok",
+        "proxy     | /docker-entrypoint.sh: Configuration complete; ready for start up",
+        "proxy     | 172.20.0.1 - - [request] GET / HTTP/1.1 200",
+        "opencode  | provider lmstudio: model list refreshed (0 models)",
+    ]
+    .join("\n")
+}
+
+fn main() {
+    rune::prewarm_gpu();
+    let _ = rune::set_app_icon(include_bytes!("../../../packaging/icon.png").to_vec());
+    let spec = AppSpec::<State> {
+        scenes: &[
+            ("overview", |s| {
+                demo_containers(s);
+                s.section = Section::Overview;
+            }),
+            ("docker", |s| {
+                demo_containers(s);
+                s.section = Section::Docker;
+                s.docker.logs = demo_logs();
+                s.docker.logs_visible = true;
+            }),
+            ("models", |s| s.section = Section::Models),
+            ("proxy", |s| s.section = Section::Proxy),
+            ("env", |s| s.section = Section::Env),
+            ("light", |s| {
+                demo_containers(s);
+                s.dark = false;
+            }),
+            ("raw", |s| {
+                s.section = Section::Models;
+                s.models.to_raw();
+            }),
+            ("password", |s| {
+                demo_containers(s);
+                s.section = Section::Docker;
+                s.docker.password = Some("oIqQuLteybdE3wZ4BL6CobW-9geOKiqilLiBtlZtWok".into());
+            }),
+            ("offline", |s| {
+                s.docker.containers.clear();
+                s.docker.error = Some("Cannot connect to the Docker daemon".into());
+            }),
+        ],
+        ..AppSpec::new("OpenCode Sandbox", (1220.0, 840.0), State::default, view)
+    };
+
+    let app = App::new(spec);
+    let handle = app.handle();
+    let ready = handle.clone();
+    app.init(move || State::new(Some(handle)))
+        .on_ready(move |_| {
+            let handle = ready.clone();
+            handle.update(|state, tx| {
+                state.start_background();
+                tx.instant();
+            });
+        })
+        .on_key_capture(|state, event, _| {
+            if event.is_command('s') {
+                state.save_all();
+                return true;
+            }
+            if event.is_command('r') {
+                state.reload_configs();
+                return true;
+            }
+            for (index, section) in Section::ALL.iter().enumerate() {
+                let digit = char::from_digit(index as u32 + 1, 10).unwrap_or('1');
+                if event.is_command(digit) {
+                    state.section = *section;
+                    state.toast = None;
+                    return true;
+                }
+            }
+            false
+        })
+        .run();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rune::{Env, Runtime};
+
+    fn runtime() -> Runtime<State> {
+        Runtime::new(State::default(), view, (1220.0, 840.0), Env::new(true, 1.0))
+    }
+
+    #[test]
+    fn navigation_switches_sections() {
+        let mut rt = runtime();
+        rt.frame(0.0);
+        let (x, y) = rt.find("nav-D").expect("Docker nav item");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.0);
+        assert_eq!(rt.state.section, Section::Docker);
+    }
+
+    #[test]
+    fn theme_toggle_flips_appearance() {
+        let mut rt = runtime();
+        rt.frame(0.0);
+        let before = rt.state.dark;
+        let (x, y) = rt.find("theme-toggle").expect("theme toggle");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.0);
+        assert_ne!(rt.state.dark, before);
+    }
+}

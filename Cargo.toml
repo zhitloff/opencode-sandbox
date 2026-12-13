@@ -1,0 +1,45 @@
+[workspace]
+resolver = "3"
+members = ["crates/ocbox-core", "apps/desktop"]
+
+[workspace.package]
+version = "2.0.0"
+edition = "2024"
+license = "MIT"
+rust-version = "1.99"
+
+[workspace.dependencies]
+ocbox-core = { path = "crates/ocbox-core" }
+serde_json = { version = "1", features = ["preserve_order"] }
+regex = "1"
+rune = { git = "https://github.com/anomalyco/rune", rev = "d1bc8097ac0fc9231a1e20c6ba032f9107046232", default-features = false, features = [
+    "accessibility",
+    "dbus",
+    "embedded-fonts",
+    "hunspell",
+    "media",
+    "metal-backend",
+    "png",
+    "svg",
+    "x11",
+] }
+
+# Rune is pre-release and pins forks of a few crates. Cargo does not inherit
+# `[patch.crates-io]` from a dependency, so the app carries the same patches at
+# the same revision (see Rune's README, "Depending on Rune").
+[patch.crates-io]
+winit = { git = "https://github.com/anomalyco/rune", rev = "d1bc8097ac0fc9231a1e20c6ba032f9107046232" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "d1bc8097ac0fc9231a1e20c6ba032f9107046232" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "d1bc8097ac0fc9231a1e20c6ba032f9107046232" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "d1bc8097ac0fc9231a1e20c6ba032f9107046232" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "d1bc8097ac0fc9231a1e20c6ba032f9107046232" }
+
+# Full debug info made Rune builds use too much RAM; line tables keep backtraces useful.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+[profile.release]
+codegen-units = 16

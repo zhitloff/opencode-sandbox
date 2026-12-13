@@ -1,0 +1,15 @@
+[package]
+name = "opencode-sandbox"
+description = "User-friendly desktop shell for opencode in an isolated docker network"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "opencode-sandbox"
+path = "src/main.rs"
+
+[dependencies]
+ocbox-core = { workspace = true }
+rune = { workspace = true }

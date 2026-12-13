@@ -1,0 +1,522 @@
+//! Models page: providers, their models and permission rules.
+
+use rune::tok::Theme;
+use rune::{El, col, row, text};
+
+use crate::state::{EditorMode, ModelForm, PermissionForm, ProviderForm, State};
+use crate::ui::components::*;
+
+pub fn view(s: &State, t: Theme) -> El {
+    let mut page = col().w_full().gap(16.0).padding(24.0).child(top_bar(s, t));
+
+    if let Some(error) = &s.models.load_error {
+        page = page.child(error_row(
+            t,
+            &format!("Не удалось прочитать opencode.json: {error}"),
+        ));
+    }
+    if let Some(error) = &s.models.error {
+        page = page.child(error_row(t, error));
+    }
+
+    match s.models.mode {
+        EditorMode::Raw => {
+            page = page.child(raw_card(s, t));
+        }
+        EditorMode::Form => {
+            page = page.child(editor(s, t));
+            page = page.child(permissions(s, t));
+        }
+    }
+    page
+}
+
+fn top_bar(s: &State, t: Theme) -> El {
+    let mode = segmented(
+        t,
+        [
+            segment(
+                t,
+                "Форма",
+                s.models.mode == EditorMode::Form,
+                |s: &mut State| {
+                    if s.models.mode == EditorMode::Raw {
+                        s.models.to_form();
+                    }
+                },
+            ),
+            segment(
+                t,
+                "JSON",
+                s.models.mode == EditorMode::Raw,
+                |s: &mut State| {
+                    if s.models.mode == EditorMode::Form {
+                        s.models.to_raw();
+                    }
+                },
+            ),
+        ],
+    );
+    let mut right = row().gap(8.0).center_y().child(mode);
+    if s.models.mode == EditorMode::Form {
+        right = right.child(button(
+            "Добавить провайдера",
+            ButtonKind::Primary,
+            true,
+            t,
+            |s: &mut State| {
+                let index = s.models.providers.len();
+                s.models.providers.push(ProviderForm::blank());
+                s.models.selected = index;
+                s.models.dirty = true;
+            },
+        ));
+    }
+    row()
+        .w_full()
+        .justify_between()
+        .center_y()
+        .gap(16.0)
+        .child(
+            text(match s.models.mode {
+                EditorMode::Form => "Провайдеры и модели",
+                EditorMode::Raw => "opencode.json целиком",
+            })
+            .font(H2)
+            .color(t.text),
+        )
+        .child(right)
+}
+
+fn editor(s: &State, t: Theme) -> El {
+    let Some(provider) = s.models.providers.get(s.models.selected) else {
+        return card(t)
+            .child(card_title(
+                t,
+                "Пока нет провайдеров",
+                "Добавьте LM Studio, llama-server или любой OpenAI-совместимый сервер.",
+            ))
+            .child(
+                col()
+                    .w_full()
+                    .center()
+                    .padding(28.0)
+                    .radius(10.0)
+                    .fill(t.control_track)
+                    .child(button(
+                        "Добавить провайдера",
+                        ButtonKind::Primary,
+                        true,
+                        t,
+                        |s: &mut State| {
+                            let index = s.models.providers.len();
+                            s.models.providers.push(ProviderForm::blank());
+                            s.models.selected = index;
+                            s.models.dirty = true;
+                        },
+                    )),
+            );
+    };
+    let index = s.models.selected;
+
+    let list = provider_list(s, t);
+    let detail = provider_detail(s, t, provider, index);
+
+    row()
+        .w_full()
+        .gap(16.0)
+        .items_start()
+        .child(col().w(280.0).shrink().child(list))
+        .child(col().grow(1.0).min_w(0.0).child(detail))
+}
+
+fn provider_list(s: &State, t: Theme) -> El {
+    let mut list = card(t).child(card_title(
+        t,
+        "Провайдеры",
+        &format!("Настроено: {}", s.models.providers.len()),
+    ));
+    for (index, provider) in s.models.providers.iter().enumerate() {
+        let selected = index == s.models.selected;
+        let title = if provider.name.text.trim().is_empty() {
+            provider.id.text.trim().to_string()
+        } else {
+            provider.name.text.trim().to_string()
+        };
+        let subtitle = if provider.base_url.text.trim().is_empty() {
+            "адрес не задан".to_string()
+        } else {
+            provider.base_url.text.trim().to_string()
+        };
+        list = list.child(
+            row()
+                .w_full()
+                .justify_between()
+                .center_y()
+                .gap(10.0)
+                .padding(10.0)
+                .radius(9.0)
+                .fill(if selected {
+                    accent_soft()
+                } else {
+                    t.control_track
+                })
+                .hover_fill(if selected { accent_soft() } else { t.hover })
+                .on_press(move |s: &mut State| s.models.selected = index)
+                .child(
+                    col()
+                        .gap(2.0)
+                        .shrink()
+                        .min_w(0.0)
+                        .child(
+                            text(if title.is_empty() {
+                                "Без имени".into()
+                            } else {
+                                title
+                            })
+                            .font(SMALL)
+                            .color(if selected { accent() } else { t.text })
+                            .truncate(),
+                        )
+                        .child(
+                            text(subtitle)
+                                .font(TINY)
+                                .color(t.text_secondary)
+                                .truncate_middle(),
+                        ),
+                )
+                .child(pill(
+                    t,
+                    &format!("{}", provider.models.len()),
+                    if selected { accent() } else { t.text_secondary },
+                )),
+        );
+    }
+    list
+}
+
+fn provider_detail(_s: &State, t: Theme, provider: &ProviderForm, index: usize) -> El {
+    let mut detail = card(t)
+        .child(
+            row()
+                .w_full()
+                .justify_between()
+                .center_y()
+                .child(card_title(
+                    t,
+                    "Настройки провайдера",
+                    "Ключ, имя и адрес OpenAI-совместимого API.",
+                ))
+                .child(button(
+                    "Удалить",
+                    ButtonKind::Danger,
+                    true,
+                    t,
+                    move |s: &mut State| {
+                        if index < s.models.providers.len() {
+                            s.models.providers.remove(index);
+                            s.models.selected = s
+                                .models
+                                .selected
+                                .min(s.models.providers.len().saturating_sub(1));
+                            s.models.dirty = true;
+                        }
+                    },
+                )),
+        )
+        .child(two_fields(
+            touch(
+                field(
+                    t,
+                    "ID (ключ)",
+                    &provider.id,
+                    "lmstudio",
+                    rune::edit_access(move |s: &mut State| &mut s.models.providers[index].id),
+                ),
+                |s: &mut State| s.models.dirty = true,
+            ),
+            touch(
+                field(
+                    t,
+                    "Отображаемое имя",
+                    &provider.name,
+                    "LM Studio",
+                    rune::edit_access(move |s: &mut State| &mut s.models.providers[index].name),
+                ),
+                |s: &mut State| s.models.dirty = true,
+            ),
+        ))
+        .child(touch(
+            field(
+                t,
+                "Пакет провайдера",
+                &provider.package,
+                "@opencode/ai/providers/openai-compatible",
+                rune::edit_access(move |s: &mut State| &mut s.models.providers[index].package),
+            ),
+            |s: &mut State| s.models.dirty = true,
+        ))
+        .child(touch(
+            field(
+                t,
+                "Base URL",
+                &provider.base_url,
+                "http://proxy:1234/v1",
+                rune::edit_access(move |s: &mut State| &mut s.models.providers[index].base_url),
+            ),
+            |s: &mut State| s.models.dirty = true,
+        ))
+        .child(divider(t))
+        .child(
+            row()
+                .w_full()
+                .justify_between()
+                .center_y()
+                .child(card_title(
+                    t,
+                    "Модели",
+                    "Пустой список означает, что opencode спросит модели у сервера.",
+                ))
+                .child(button(
+                    "Добавить модель",
+                    ButtonKind::Secondary,
+                    true,
+                    t,
+                    move |s: &mut State| {
+                        if let Some(provider) = s.models.providers.get_mut(index) {
+                            provider.models.push(ModelForm::blank());
+                        }
+                        s.models.dirty = true;
+                    },
+                )),
+        );
+
+    if provider.models.is_empty() {
+        detail = detail.child(
+            text("Модели не перечислены.".to_string())
+                .font(SMALL)
+                .color(t.text_secondary)
+                .padding(10.0),
+        );
+    } else {
+        for (model_index, model) in provider.models.iter().enumerate() {
+            detail = detail.child(model_row(t, model, index, model_index));
+        }
+    }
+    detail
+}
+
+fn model_row(t: Theme, model: &ModelForm, provider_index: usize, model_index: usize) -> El {
+    flat_card(t)
+        .child(
+            row()
+                .w_full()
+                .justify_between()
+                .center_y()
+                .child(
+                    text(format!("Модель {}", model_index + 1))
+                        .font(TINY)
+                        .color(t.text_secondary),
+                )
+                .child(button(
+                    "Удалить",
+                    ButtonKind::Ghost,
+                    true,
+                    t,
+                    move |s: &mut State| {
+                        if let Some(provider) = s.models.providers.get_mut(provider_index) {
+                            if model_index < provider.models.len() {
+                                provider.models.remove(model_index);
+                            }
+                        }
+                        s.models.dirty = true;
+                    },
+                )),
+        )
+        .child(two_fields(
+            touch(
+                field(
+                    t,
+                    "ID модели",
+                    &model.id,
+                    "qwen3.6-35b",
+                    rune::edit_access(move |s: &mut State| {
+                        &mut s.models.providers[provider_index].models[model_index].id
+                    }),
+                ),
+                |s: &mut State| s.models.dirty = true,
+            ),
+            touch(
+                field(
+                    t,
+                    "Имя",
+                    &model.name,
+                    "Qwen 3.6 35B",
+                    rune::edit_access(move |s: &mut State| {
+                        &mut s.models.providers[provider_index].models[model_index].name
+                    }),
+                ),
+                |s: &mut State| s.models.dirty = true,
+            ),
+        ))
+        .child(touch(
+            field(
+                t,
+                "modelID (необязательно)",
+                &model.model_id,
+                "имя модели на сервере",
+                rune::edit_access(move |s: &mut State| {
+                    &mut s.models.providers[provider_index].models[model_index].model_id
+                }),
+            ),
+            |s: &mut State| s.models.dirty = true,
+        ))
+}
+
+fn permissions(s: &State, t: Theme) -> El {
+    let mut rules = card(t).child(
+        row()
+            .w_full()
+            .justify_between()
+            .center_y()
+            .child(card_title(
+                t,
+                "Правила доступа",
+                "Что агенту разрешено читать и искать. Первое совпавшее правило побеждает.",
+            ))
+            .child(button(
+                "Добавить правило",
+                ButtonKind::Secondary,
+                true,
+                t,
+                |s: &mut State| {
+                    s.models.permissions.push(PermissionForm::blank());
+                    s.models.dirty = true;
+                },
+            )),
+    );
+    if s.models.permissions.is_empty() {
+        rules = rules.child(
+            text("Правил нет — действуют настройки opencode по умолчанию.".to_string())
+                .font(SMALL)
+                .color(t.text_secondary)
+                .padding(8.0),
+        );
+    }
+    for (index, rule) in s.models.permissions.iter().enumerate() {
+        rules = rules.child(
+            flat_card(t)
+                .child(
+                    row()
+                        .w_full()
+                        .justify_between()
+                        .center_y()
+                        .child(
+                            text(format!("Правило {}", index + 1))
+                                .font(TINY)
+                                .color(t.text_secondary),
+                        )
+                        .child(button(
+                            "Удалить",
+                            ButtonKind::Ghost,
+                            true,
+                            t,
+                            move |s: &mut State| {
+                                if index < s.models.permissions.len() {
+                                    s.models.permissions.remove(index);
+                                }
+                                s.models.dirty = true;
+                            },
+                        )),
+                )
+                .child(
+                    row()
+                        .w_full()
+                        .gap(10.0)
+                        .items_start()
+                        .child(touch(
+                            col().w(150.0).child(field(
+                                t,
+                                "Действие",
+                                &rule.action,
+                                "read",
+                                rune::edit_access(move |s: &mut State| {
+                                    &mut s.models.permissions[index].action
+                                }),
+                            )),
+                            |s: &mut State| s.models.dirty = true,
+                        ))
+                        .child(touch(
+                            col().grow(1.0).min_w(0.0).child(field(
+                                t,
+                                "Ресурс",
+                                &rule.resource,
+                                "**/.env*",
+                                rune::edit_access(move |s: &mut State| {
+                                    &mut s.models.permissions[index].resource
+                                }),
+                            )),
+                            |s: &mut State| s.models.dirty = true,
+                        ))
+                        .child(touch(
+                            col().w(120.0).child(field(
+                                t,
+                                "Эффект",
+                                &rule.effect,
+                                "deny",
+                                rune::edit_access(move |s: &mut State| {
+                                    &mut s.models.permissions[index].effect
+                                }),
+                            )),
+                            |s: &mut State| s.models.dirty = true,
+                        )),
+                ),
+        );
+    }
+    rules
+}
+
+fn raw_card(s: &State, t: Theme) -> El {
+    let mut body = card(t)
+        .child(card_title(
+            t,
+            "opencode.json",
+            "Полный файл. Неизвестные ключи сохраняются при сохранении формы.",
+        ))
+        .child(touch(
+            code_area(
+                t,
+                &s.models.raw,
+                "{\n  \"providers\": {}\n}",
+                420.0,
+                |s: &mut State| &mut s.models.raw,
+            ),
+            |s: &mut State| s.models.dirty = true,
+        ));
+    if let Some(error) = &s.models.error {
+        body = body.child(error_row(t, error));
+    }
+    body.child(
+        row()
+            .w_full()
+            .justify_between()
+            .center_y()
+            .child(
+                text(
+                    "Совет: проверьте JSON перед сохранением — разбор идёт до записи на диск."
+                        .to_string(),
+                )
+                .font(TINY)
+                .color(t.text_secondary),
+            )
+            .child(button(
+                "Сохранить файл",
+                ButtonKind::Primary,
+                true,
+                t,
+                |s: &mut State| {
+                    s.save_all();
+                },
+            )),
+    )
+}

@@ -1,0 +1,352 @@
+//! Root layout: navigation rail, header, page and status bar.
+
+mod components;
+mod docker;
+mod env;
+mod models;
+mod overview;
+mod proxy;
+
+use rune::tok::{self, Theme};
+use rune::{Color, Cx, El, ScrollSpec, col, el, row, text};
+
+use crate::state::{Section, State};
+use components::*;
+
+pub fn view(s: &State, _cx: &mut Cx<State>) -> El {
+    let t = tok::theme(s.dark);
+    row()
+        .w_full()
+        .h_full()
+        .fill(t.bg)
+        .child(sidebar(s, t))
+        .child(el().w(1.0).h_full().fill(t.separator))
+        .child(
+            col()
+                .grow(1.0)
+                .h_full()
+                .min_h(0.0)
+                .min_w(0.0)
+                .child(header(s, t))
+                .child(
+                    col()
+                        .w_full()
+                        .grow(1.0)
+                        .min_h(0.0)
+                        .scroll(ScrollSpec::default())
+                        .child(page(s, t)),
+                )
+                .child(status_bar(s, t)),
+        )
+}
+
+fn page(s: &State, t: Theme) -> El {
+    match s.section {
+        Section::Overview => overview::view(s, t),
+        Section::Docker => docker::view(s, t),
+        Section::Models => models::view(s, t),
+        Section::Proxy => proxy::view(s, t),
+        Section::Env => env::view(s, t),
+    }
+}
+
+fn sidebar(s: &State, t: Theme) -> El {
+    let mut nav = col().w_full().gap(3.0);
+    for section in Section::ALL {
+        nav = nav.child(nav_item(s, t, section));
+    }
+
+    col()
+        .w(236.0)
+        .h_full()
+        .fill(t.card)
+        .padding(14.0)
+        .gap(18.0)
+        .child(brand(s, t))
+        .child(nav)
+        .child(el().grow(1.0).min_h(0.0))
+        .child(footer(s, t))
+}
+
+fn brand(s: &State, t: Theme) -> El {
+    row()
+        .w_full()
+        .gap(10.0)
+        .center_y()
+        .padding(4.0)
+        .child(
+            el().size(34.0, 34.0)
+                .radius(9.0)
+                .center()
+                .fill(accent())
+                .child(text("OC".to_string()).font(TINY).color(Color::WHITE)),
+        )
+        .child(
+            col()
+                .gap(1.0)
+                .min_w(0.0)
+                .child(
+                    text("OpenCode Sandbox".to_string())
+                        .font(SMALL)
+                        .color(t.text),
+                )
+                .child(
+                    text(format!("v{} · Rust + Rune", env!("CARGO_PKG_VERSION")))
+                        .font(TINY)
+                        .color(t.text_secondary),
+                ),
+        )
+        .child(el().grow(1.0))
+        .child(if s.any_dirty() {
+            el().size(7.0, 7.0).radius(4.0).fill(warn())
+        } else {
+            el().size(7.0, 7.0)
+        })
+}
+
+fn nav_item(s: &State, t: Theme, section: Section) -> El {
+    let active = s.section == section;
+    let dirty = s.section_dirty(section);
+    let mut item = row()
+        .w_full()
+        .gap(10.0)
+        .center_y()
+        .padding(8.0)
+        .radius(9.0)
+        .fill(if active {
+            accent_soft()
+        } else {
+            Color::TRANSPARENT
+        })
+        .hover_fill(if active { accent_soft() } else { t.hover })
+        .focusable(true)
+        .role("tab")
+        .key(format!("nav-{}", section.monogram()))
+        .label(section.label().to_string())
+        .on_press(move |s: &mut State| {
+            s.section = section;
+            s.toast = None;
+        })
+        .child(
+            el().size(26.0, 26.0)
+                .radius(7.0)
+                .center()
+                .fill(if active { accent() } else { t.control_track })
+                .child(
+                    text(section.monogram().to_string())
+                        .font(TINY)
+                        .color(if active {
+                            Color::WHITE
+                        } else {
+                            t.text_secondary
+                        }),
+                ),
+        )
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(0.0)
+                .child(
+                    text(section.label().to_string())
+                        .font(SMALL)
+                        .color(if active { accent() } else { t.text })
+                        .truncate(),
+                )
+                .child(
+                    text(section.hint().to_string())
+                        .font(TINY)
+                        .color(t.text_secondary)
+                        .truncate(),
+                ),
+        );
+    if dirty {
+        item = item.child(el().size(6.0, 6.0).radius(3.0).fill(warn()));
+    }
+    item
+}
+
+fn footer(s: &State, t: Theme) -> El {
+    col()
+        .w_full()
+        .gap(8.0)
+        .child(
+            row()
+                .w_full()
+                .gap(8.0)
+                .center_y()
+                .padding(8.0)
+                .radius(8.0)
+                .fill(t.control_track)
+                .focusable(true)
+                .role("button")
+                .key("theme-toggle")
+                .label("Переключить тему")
+                .on_press(|s: &mut State| s.dark = !s.dark)
+                .child(
+                    el().size(20.0, 20.0)
+                        .radius(10.0)
+                        .center()
+                        .fill(if s.dark { accent() } else { warn() })
+                        .child(
+                            text(if s.dark { "D" } else { "L" }.to_string())
+                                .font(TINY)
+                                .color(Color::WHITE),
+                        ),
+                )
+                .child(
+                    text(
+                        if s.dark {
+                            "Тёмная тема"
+                        } else {
+                            "Светлая тема"
+                        }
+                        .to_string(),
+                    )
+                    .font(SMALL)
+                    .color(t.text),
+                ),
+        )
+        .child(
+            col()
+                .w_full()
+                .gap(1.0)
+                .padding(4.0)
+                .child(
+                    text("Проект".to_string())
+                        .font(TINY)
+                        .color(t.text_secondary),
+                )
+                .child(
+                    text(if s.project_label.is_empty() {
+                        "не найден".to_string()
+                    } else {
+                        s.project_label.clone()
+                    })
+                    .font(MONO_SMALL)
+                    .color(t.text_secondary)
+                    .truncate_middle(),
+                ),
+        )
+}
+
+fn header(s: &State, t: Theme) -> El {
+    let save = button(
+        "Сохранить",
+        ButtonKind::Primary,
+        s.any_dirty(),
+        t,
+        |s: &mut State| s.save_all(),
+    );
+    col()
+        .w_full()
+        .child(
+            row()
+                .w_full()
+                .gap(16.0)
+                .justify_between()
+                .center_y()
+                .padding(20.0)
+                .px(24.0)
+                .child(
+                    col()
+                        .gap(3.0)
+                        .min_w(0.0)
+                        .shrink()
+                        .child(text(s.section.title().to_string()).font(H1).color(t.text))
+                        .child(
+                            text(s.section.subtitle().to_string())
+                                .font(SMALL)
+                                .color(t.text_secondary)
+                                .truncate(),
+                        ),
+                )
+                .child(
+                    row()
+                        .gap(8.0)
+                        .center_y()
+                        .child(button(
+                            "Перечитать",
+                            ButtonKind::Ghost,
+                            true,
+                            t,
+                            |s: &mut State| {
+                                s.reload_configs();
+                            },
+                        ))
+                        .child(save),
+                ),
+        )
+        .child(divider(t))
+}
+
+fn status_bar(s: &State, t: Theme) -> El {
+    let (message, color) = match &s.toast {
+        Some(toast) if toast.ok => (toast.text.clone(), good()),
+        Some(toast) => (toast.text.clone(), danger()),
+        None if s.docker.busy.is_some() => (
+            format!(
+                "Выполняется: {}…",
+                s.docker.busy.clone().unwrap_or_default()
+            ),
+            warn(),
+        ),
+        None => (
+            if s.docker.error.is_some() {
+                "Docker недоступен — проверьте Docker Desktop".to_string()
+            } else if s.docker.environment().all_running {
+                "Окружение работает · UI на http://localhost:4096/".to_string()
+            } else {
+                "Готово".to_string()
+            },
+            if s.docker.error.is_some() {
+                danger()
+            } else {
+                t.text_secondary
+            },
+        ),
+    };
+    col().w_full().child(divider(t)).child(
+        row()
+            .w_full()
+            .h(32.0)
+            .px(16.0)
+            .gap(12.0)
+            .center_y()
+            .fill(t.bg)
+            .child(el().size(6.0, 6.0).radius(3.0).fill(color))
+            .child(
+                text(message)
+                    .font(TINY)
+                    .color(t.text_secondary)
+                    .shrink()
+                    .truncate_middle(),
+            )
+            .child(el().grow(1.0))
+            .child(
+                text(format!(
+                    "{}/{} контейнеров · {}",
+                    s.docker
+                        .containers
+                        .iter()
+                        .filter(|container| container.running())
+                        .count(),
+                    s.docker.containers.len(),
+                    if s.project_label.is_empty() {
+                        "docker-opencode"
+                    } else {
+                        &s.project_label
+                    }
+                ))
+                .font(TINY)
+                .color(t.text_secondary),
+            )
+            .child(if s.toast.is_some() {
+                button("×", ButtonKind::Ghost, true, t, |s: &mut State| {
+                    s.toast = None
+                })
+            } else {
+                el().size(0.0, 0.0)
+            }),
+    )
+}

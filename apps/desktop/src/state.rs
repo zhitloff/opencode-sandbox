@@ -1,0 +1,1155 @@
+//! Application state and all side effects (files, docker, background tasks).
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use ocbox_core::{
+    ContainerStatus, DockerService, EnvDocument, EnvEntry, FileIo, LocationVm, Model,
+    NginxDocument, OpencodeDocument, Permission, ProjectLayout, Provider, PsResult, ServerVm,
+};
+use rune::{AppHandle, TextEdit};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Section {
+    Overview,
+    Docker,
+    Models,
+    Proxy,
+    Env,
+}
+
+impl Section {
+    pub const ALL: [Section; 5] = [
+        Section::Overview,
+        Section::Docker,
+        Section::Models,
+        Section::Proxy,
+        Section::Env,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Section::Overview => "Обзор",
+            Section::Docker => "Docker",
+            Section::Models => "Модели",
+            Section::Proxy => "Прокси (nginx)",
+            Section::Env => ".env",
+        }
+    }
+
+    pub fn monogram(self) -> &'static str {
+        match self {
+            Section::Overview => "O",
+            Section::Docker => "D",
+            Section::Models => "M",
+            Section::Proxy => "P",
+            Section::Env => "E",
+        }
+    }
+
+    pub fn hint(self) -> &'static str {
+        match self {
+            Section::Overview => "Состояние окружения",
+            Section::Docker => "Контейнеры и логи",
+            Section::Models => "Провайдеры и доступ",
+            Section::Proxy => "Маршруты и порты",
+            Section::Env => "Пути и переменные",
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Section::Overview => "Добро пожаловать",
+            Section::Docker => "Окружение Docker",
+            Section::Models => "Провайдеры моделей",
+            Section::Proxy => "nginx и маршруты",
+            Section::Env => "Переменные окружения",
+        }
+    }
+
+    pub fn subtitle(self) -> &'static str {
+        match self {
+            Section::Overview => {
+                "Всё важное на одном экране: статус, быстрые действия и подсказки."
+            }
+            Section::Docker => {
+                "Запускайте, останавливайте и проверяйте изолированное окружение opencode."
+            }
+            Section::Models => "Настройте LM Studio, локальные серверы и правила доступа агента.",
+            Section::Proxy => "Порты на хосте, адреса upstream и заголовки, которые видит сервер.",
+            Section::Env => "Куда монтируется проект и где opencode хранит конфигурацию и базу.",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Toast {
+    pub text: String,
+    pub ok: bool,
+}
+
+pub struct State {
+    pub dark: bool,
+    pub section: Section,
+    pub layout: Option<ProjectLayout>,
+    pub project_label: String,
+    pub handle: Option<AppHandle<State>>,
+    pub models: ModelsPage,
+    pub proxy: ProxyPage,
+    pub env: EnvPage,
+    pub docker: DockerPage,
+    pub toast: Option<Toast>,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self::new(None)
+    }
+}
+
+impl State {
+    pub fn new(handle: Option<AppHandle<State>>) -> Self {
+        let mut state = Self {
+            dark: true,
+            section: Section::Overview,
+            layout: None,
+            project_label: String::new(),
+            handle,
+            models: ModelsPage::default(),
+            proxy: ProxyPage::default(),
+            env: EnvPage::default(),
+            docker: DockerPage::default(),
+            toast: None,
+        };
+        state.load_all(true);
+        state
+    }
+
+    pub fn any_dirty(&self) -> bool {
+        self.models.dirty || self.proxy.dirty || self.env.dirty
+    }
+
+    pub fn section_dirty(&self, section: Section) -> bool {
+        match section {
+            Section::Models => self.models.dirty,
+            Section::Proxy => self.proxy.dirty,
+            Section::Env => self.env.dirty,
+            _ => false,
+        }
+    }
+
+    pub fn set_toast(&mut self, text: impl Into<String>, ok: bool) {
+        self.toast = Some(Toast {
+            text: text.into(),
+            ok,
+        });
+    }
+
+    /// Resolves the project, creates missing files, then reads every config.
+    pub fn load_all(&mut self, ensure: bool) {
+        match ProjectLayout::resolve_project_dir() {
+            Ok(layout) => {
+                if ensure {
+                    if let Err(error) = layout.ensure_ready() {
+                        self.set_toast(error.to_string(), false);
+                    }
+                }
+                self.project_label = layout.display_path();
+                self.layout = Some(layout.clone());
+                self.models.load(&layout);
+                self.proxy.load(&layout);
+                self.env.load(&layout);
+            }
+            Err(error) => {
+                self.set_toast(error.to_string(), false);
+            }
+        }
+    }
+
+    /// Re-reads every file, but never silently throws away unsaved edits.
+    pub fn reload_configs(&mut self) {
+        if self.any_dirty() {
+            self.set_toast(
+                "Есть несохранённые изменения — сохраните или отмените их",
+                false,
+            );
+            return;
+        }
+        self.reload_from_disk();
+        self.set_toast("Файлы перечитаны с диска", true);
+    }
+
+    /// Drops unsaved edits and reads the files again.
+    pub fn discard_changes(&mut self) {
+        self.reload_from_disk();
+        self.set_toast("Несохранённые изменения отменены", true);
+    }
+
+    fn reload_from_disk(&mut self) {
+        let Some(layout) = self.layout.clone() else {
+            self.load_all(false);
+            return;
+        };
+        self.models.load(&layout);
+        self.proxy.load(&layout);
+        self.env.load(&layout);
+    }
+
+    pub fn save_all(&mut self) {
+        let mut saved = Vec::new();
+        let mut errors = Vec::new();
+        if self.models.dirty {
+            match self.models.save() {
+                Ok(()) => saved.push("opencode.json"),
+                Err(error) => errors.push(error),
+            }
+        }
+        if self.proxy.dirty {
+            match self.proxy.save() {
+                Ok(()) => saved.push("nginx-proxy.conf"),
+                Err(error) => errors.push(error),
+            }
+        }
+        if self.env.dirty {
+            match self.env.save() {
+                Ok(()) => saved.push(".env"),
+                Err(error) => errors.push(error),
+            }
+        }
+        if !errors.is_empty() {
+            self.set_toast(errors.join(" · "), false);
+        } else if saved.is_empty() {
+            self.set_toast("Изменений нет", true);
+        } else {
+            self.set_toast(format!("Сохранено: {}", saved.join(", ")), true);
+        }
+    }
+
+    pub fn workspace_path(&self) -> Option<PathBuf> {
+        let layout = self.layout.as_ref()?;
+        layout.resolve_workspace(&self.env.workspace.text)
+    }
+
+    pub fn workspace_exists(&self) -> bool {
+        self.workspace_path().is_some_and(|path| path.is_dir())
+    }
+
+    pub fn workspace_display(&self) -> String {
+        let Some(path) = self.workspace_path() else {
+            return "не задан".into();
+        };
+        short_path(&path)
+    }
+
+    pub fn models_count(&self) -> usize {
+        self.models
+            .providers
+            .iter()
+            .map(|provider| provider.models.len())
+            .sum()
+    }
+
+    pub fn start_background(&mut self) {
+        let Some(handle) = self.handle.clone() else {
+            return;
+        };
+        self.refresh_ps();
+
+        let Some(layout) = self.layout.clone() else {
+            return;
+        };
+        // Poll the compose state every three seconds; the UI only commits when
+        // something actually changed.
+        rune::task::spawn("ocbox docker poll", move || {
+            loop {
+                std::thread::sleep(Duration::from_secs(3));
+                let result = DockerService::new(layout.clone()).ps();
+                handle.update_if(move |state, tx| {
+                    let changed = state.docker.containers != result.containers
+                        || state.docker.error != result.error;
+                    if changed {
+                        state.docker.apply(result);
+                        tx.instant();
+                    }
+                    changed
+                });
+            }
+        })
+        .ok();
+    }
+
+    pub fn refresh_ps(&mut self) {
+        let Some(handle) = self.handle.clone() else {
+            return;
+        };
+        let Some(layout) = self.layout.clone() else {
+            return;
+        };
+        self.docker.loading = true;
+        rune::task::spawn("ocbox docker ps", move || {
+            let result = DockerService::new(layout).ps();
+            handle.update(move |state, tx| {
+                state.docker.loading = false;
+                state.docker.apply(result);
+                tx.instant();
+            });
+        })
+        .ok();
+    }
+
+    pub fn start_action(&mut self, action: DockerAction) {
+        if self.docker.busy.is_some() {
+            return;
+        }
+        let Some(handle) = self.handle.clone() else {
+            self.set_toast("Фоновые задачи ещё не готовы", false);
+            return;
+        };
+        let Some(layout) = self.layout.clone() else {
+            self.set_toast("Каталог проекта не найден", false);
+            return;
+        };
+
+        self.docker.busy = Some(action.label().to_string());
+        self.docker.result = None;
+        let label = action.label();
+        rune::task::spawn("ocbox docker action", move || {
+            let service = DockerService::new(layout.clone());
+            let result = match action {
+                DockerAction::Up => service.up(),
+                DockerAction::Down => service.down(),
+                DockerAction::RestartAll => service.restart_all(),
+                DockerAction::RestartOpencode => service.restart_opencode(),
+                DockerAction::RestartProxy => service.restart_proxy(),
+                DockerAction::CheckCompose => service.check_compose_config(),
+                DockerAction::CheckNginx => service.check_nginx(&layout.nginx_conf()),
+                DockerAction::Build => service.build(),
+                DockerAction::Logs => service.logs_both(300),
+                DockerAction::Password => service.logs_both(500),
+            };
+            let password = if matches!(action, DockerAction::Password) {
+                ocbox_core::LogParser::find_password(&result.output)
+            } else {
+                None
+            };
+            let logs = if matches!(action, DockerAction::Logs | DockerAction::Password) {
+                Some(result.output.clone())
+            } else {
+                None
+            };
+            let ps = service.ps();
+            handle.update(move |state, tx| {
+                state.docker.busy = None;
+                state.docker.apply(ps);
+                if let Some(logs) = logs {
+                    state.docker.logs = logs;
+                    state.docker.logs_visible = true;
+                }
+                if let Some(password) = password {
+                    state.docker.password = Some(password);
+                }
+                let ok = result.ok();
+                let text = if ok {
+                    format!("{label}: готово")
+                } else {
+                    let tail = result.output.trim();
+                    if tail.is_empty() {
+                        format!("{label}: код {}", result.exit_code)
+                    } else {
+                        format!("{label}: {}", tail.lines().last().unwrap_or(tail))
+                    }
+                };
+                state.docker.result = Some((text.clone(), ok));
+                state.set_toast(text, ok);
+                tx.instant();
+            });
+        })
+        .ok();
+    }
+}
+
+pub fn short_path(path: &std::path::Path) -> String {
+    let text = path.to_string_lossy();
+    if let Some(home) = ocbox_core::config::home_dir() {
+        let home = home.to_string_lossy();
+        if !home.is_empty() {
+            if let Some(rest) = text.strip_prefix(home.as_ref()) {
+                return format!("~{rest}");
+            }
+        }
+    }
+    text.into_owned()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DockerAction {
+    Up,
+    Down,
+    RestartAll,
+    RestartOpencode,
+    RestartProxy,
+    CheckCompose,
+    CheckNginx,
+    Build,
+    Logs,
+    Password,
+}
+
+impl DockerAction {
+    pub fn label(self) -> &'static str {
+        match self {
+            DockerAction::Up => "Запуск",
+            DockerAction::Down => "Остановка",
+            DockerAction::RestartAll => "Перезапуск",
+            DockerAction::RestartOpencode => "Перезапуск opencode",
+            DockerAction::RestartProxy => "Перезапуск proxy",
+            DockerAction::CheckCompose => "Проверка compose",
+            DockerAction::CheckNginx => "Проверка nginx -t",
+            DockerAction::Build => "Сборка образа",
+            DockerAction::Logs => "Чтение логов",
+            DockerAction::Password => "Поиск пароля",
+        }
+    }
+}
+
+// --------------------------------------------------------------------- models
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum EditorMode {
+    #[default]
+    Form,
+    Raw,
+}
+
+#[derive(Default)]
+pub struct ModelsPage {
+    pub layout: Option<ProjectLayout>,
+    pub mode: EditorMode,
+    pub doc: Option<OpencodeDocument>,
+    pub providers: Vec<ProviderForm>,
+    pub permissions: Vec<PermissionForm>,
+    pub selected: usize,
+    pub raw: TextEdit,
+    pub dirty: bool,
+    pub error: Option<String>,
+    pub load_error: Option<String>,
+}
+
+pub struct ProviderForm {
+    pub id: TextEdit,
+    pub name: TextEdit,
+    pub package: TextEdit,
+    pub base_url: TextEdit,
+    pub models: Vec<ModelForm>,
+}
+
+impl ProviderForm {
+    pub fn blank() -> Self {
+        Self {
+            id: form_text(""),
+            name: form_text(""),
+            package: form_text("@opencode/ai/providers/openai-compatible"),
+            base_url: form_text("http://proxy:1234/v1"),
+            models: Vec::new(),
+        }
+    }
+}
+
+pub struct ModelForm {
+    pub id: TextEdit,
+    pub name: TextEdit,
+    pub model_id: TextEdit,
+}
+
+impl ModelForm {
+    pub fn blank() -> Self {
+        Self {
+            id: form_text(""),
+            name: form_text(""),
+            model_id: form_text(""),
+        }
+    }
+}
+
+pub struct PermissionForm {
+    pub action: TextEdit,
+    pub resource: TextEdit,
+    pub effect: TextEdit,
+}
+
+impl PermissionForm {
+    pub fn blank() -> Self {
+        Self {
+            action: form_text("read"),
+            resource: form_text("**"),
+            effect: form_text("deny"),
+        }
+    }
+}
+
+fn form_text(value: &str) -> TextEdit {
+    TextEdit::new(value)
+}
+
+impl ModelsPage {
+    pub fn load(&mut self, layout: &ProjectLayout) {
+        self.layout = Some(layout.clone());
+        let path = layout.opencode_json();
+        let text = match FileIo::read(&path) {
+            Ok(text) => text,
+            Err(error) => {
+                self.doc = None;
+                self.load_error = Some(error.to_string());
+                self.raw = form_text("");
+                self.providers.clear();
+                self.permissions.clear();
+                self.dirty = false;
+                return;
+            }
+        };
+        match OpencodeDocument::parse(&text) {
+            Ok(document) => {
+                self.adopt(document, &text);
+                self.load_error = None;
+            }
+            Err(error) => {
+                self.doc = None;
+                self.providers.clear();
+                self.permissions.clear();
+                self.raw = form_text(&text);
+                self.load_error = Some(error.to_string());
+                self.dirty = false;
+            }
+        }
+    }
+
+    fn adopt(&mut self, document: OpencodeDocument, raw_text: &str) {
+        self.providers = document
+            .providers()
+            .into_iter()
+            .map(|provider| ProviderForm {
+                id: form_text(&provider.id),
+                name: form_text(&provider.name),
+                package: form_text(&provider.package),
+                base_url: form_text(&provider.base_url),
+                models: provider
+                    .models
+                    .into_iter()
+                    .map(|model| ModelForm {
+                        id: form_text(&model.id),
+                        name: form_text(&model.name),
+                        model_id: form_text(&model.model_id),
+                    })
+                    .collect(),
+            })
+            .collect();
+        self.permissions = document
+            .permissions()
+            .into_iter()
+            .map(|permission| PermissionForm {
+                action: form_text(&permission.action),
+                resource: form_text(&permission.resource),
+                effect: form_text(&permission.effect),
+            })
+            .collect();
+        if self.selected >= self.providers.len() {
+            self.selected = self.providers.len().saturating_sub(1);
+        }
+        self.raw = form_text(raw_text);
+        self.doc = Some(document);
+        self.dirty = false;
+        self.error = None;
+    }
+
+    pub fn to_raw(&mut self) {
+        if let Some(mut document) = self.doc.clone() {
+            if Self::apply_forms_into(self, &mut document).is_ok() {
+                self.raw = form_text(&document.render());
+                self.doc = Some(document);
+            }
+        }
+        self.mode = EditorMode::Raw;
+    }
+
+    pub fn to_form(&mut self) {
+        if !self.raw.text.trim().is_empty() {
+            match OpencodeDocument::parse(&self.raw.text) {
+                Ok(document) => {
+                    let text = self.raw.text.clone();
+                    self.adopt(document, &text);
+                }
+                Err(error) => {
+                    self.error = Some(error.to_string());
+                    return;
+                }
+            }
+        }
+        self.dirty = true;
+        self.mode = EditorMode::Form;
+    }
+
+    fn apply_forms_into(&self, document: &mut OpencodeDocument) -> Result<(), String> {
+        let providers: Vec<Provider> = self
+            .providers
+            .iter()
+            .map(|provider| Provider {
+                id: provider.id.text.trim().to_string(),
+                name: provider.name.text.trim().to_string(),
+                package: provider.package.text.trim().to_string(),
+                base_url: provider.base_url.text.trim().to_string(),
+                models: provider
+                    .models
+                    .iter()
+                    .map(|model| Model {
+                        id: model.id.text.trim().to_string(),
+                        name: model.name.text.trim().to_string(),
+                        model_id: model.model_id.text.trim().to_string(),
+                    })
+                    .collect(),
+            })
+            .collect();
+        let permissions: Vec<Permission> = self
+            .permissions
+            .iter()
+            .map(|permission| Permission {
+                action: permission.action.text.trim().to_string(),
+                resource: permission.resource.text.trim().to_string(),
+                effect: permission.effect.text.trim().to_string(),
+            })
+            .collect();
+        document.apply(&providers, &permissions);
+        Ok(())
+    }
+
+    pub fn save(&mut self) -> Result<(), String> {
+        let path = self
+            .doc_path()
+            .ok_or_else(|| "Каталог проекта не найден".to_string())?;
+        if self.mode == EditorMode::Raw {
+            let parsed = OpencodeDocument::parse(&self.raw.text)
+                .map_err(|error| format!("opencode.json: {error}"))?;
+            let text = self.raw.text.clone();
+            FileIo::write(&path, &text).map_err(|error| error.to_string())?;
+            self.adopt(parsed, &text);
+            return Ok(());
+        }
+        let mut document = self
+            .doc
+            .clone()
+            .ok_or_else(|| "opencode.json не загружен".to_string())?;
+        Self::apply_forms_into(self, &mut document)?;
+        let rendered = document.render();
+        FileIo::write(&path, &rendered).map_err(|error| error.to_string())?;
+        self.raw = form_text(&rendered);
+        self.doc = Some(document);
+        self.dirty = false;
+        self.error = None;
+        Ok(())
+    }
+
+    fn doc_path(&self) -> Option<PathBuf> {
+        self.layout.as_ref().map(ProjectLayout::opencode_json)
+    }
+}
+
+// ---------------------------------------------------------------------- proxy
+
+#[derive(Default)]
+pub struct ProxyPage {
+    pub layout: Option<ProjectLayout>,
+    pub mode: EditorMode,
+    pub doc: Option<NginxDocument>,
+    pub servers: Vec<ServerForm>,
+    pub selected: usize,
+    pub raw: TextEdit,
+    pub dirty: bool,
+    pub error: Option<String>,
+    pub load_error: Option<String>,
+    pub warnings: Vec<String>,
+}
+
+pub struct ServerForm {
+    pub origin: Option<ocbox_core::Directive>,
+    pub listen: TextEdit,
+    pub server_name: TextEdit,
+    pub extra: TextEdit,
+    pub locations: Vec<LocationForm>,
+}
+
+impl ServerForm {
+    pub fn blank() -> Self {
+        Self {
+            origin: None,
+            listen: form_text("8080"),
+            server_name: form_text("localhost"),
+            extra: form_text(""),
+            locations: vec![LocationForm::blank()],
+        }
+    }
+}
+
+pub struct LocationForm {
+    pub origin: Option<ocbox_core::Directive>,
+    pub path: TextEdit,
+    pub proxy_pass: TextEdit,
+    pub host_header: TextEdit,
+    pub http_version_11: bool,
+    pub buffering_off: bool,
+    pub extra: TextEdit,
+}
+
+impl LocationForm {
+    pub fn blank() -> Self {
+        Self {
+            origin: None,
+            path: form_text("/"),
+            proxy_pass: form_text("http://host.docker.internal:8080"),
+            host_header: form_text("$host"),
+            http_version_11: false,
+            buffering_off: false,
+            extra: form_text(""),
+        }
+    }
+}
+
+impl ProxyPage {
+    pub fn load(&mut self, layout: &ProjectLayout) {
+        self.layout = Some(layout.clone());
+        let path = layout.nginx_conf();
+        let text = match FileIo::read(&path) {
+            Ok(text) => text,
+            Err(error) => {
+                self.doc = None;
+                self.load_error = Some(error.to_string());
+                self.raw = form_text("");
+                self.servers.clear();
+                return;
+            }
+        };
+        match NginxDocument::parse(&text) {
+            Ok(document) => {
+                self.adopt(document, &text);
+                self.load_error = None;
+            }
+            Err(error) => {
+                self.doc = None;
+                self.servers.clear();
+                self.raw = form_text(&text);
+                self.load_error = Some(error.to_string());
+                self.dirty = false;
+            }
+        }
+    }
+
+    fn adopt(&mut self, document: NginxDocument, raw_text: &str) {
+        self.servers = document
+            .servers()
+            .into_iter()
+            .map(ServerForm::from)
+            .collect();
+        if self.selected >= self.servers.len() {
+            self.selected = self.servers.len().saturating_sub(1);
+        }
+        self.raw = form_text(raw_text);
+        self.doc = Some(document);
+        self.dirty = false;
+        self.error = None;
+        self.warnings.clear();
+    }
+
+    pub fn to_raw(&mut self) {
+        if let Some(mut document) = self.doc.clone() {
+            if let Ok(servers) = self.server_vms() {
+                if document.apply(&servers).is_ok() {
+                    self.raw = form_text(&document.render());
+                    self.doc = Some(document);
+                }
+            }
+        }
+        self.mode = EditorMode::Raw;
+    }
+
+    pub fn to_form(&mut self) {
+        if !self.raw.text.trim().is_empty() {
+            match NginxDocument::parse(&self.raw.text) {
+                Ok(document) => {
+                    let text = self.raw.text.clone();
+                    self.adopt(document, &text);
+                }
+                Err(error) => {
+                    self.error = Some(error.to_string());
+                    return;
+                }
+            }
+        }
+        self.dirty = true;
+        self.mode = EditorMode::Form;
+    }
+
+    pub fn server_vms(&self) -> Result<Vec<ServerVm>, String> {
+        let mut servers = Vec::with_capacity(self.servers.len());
+        for form in &self.servers {
+            let mut server = ServerVm::default();
+            server.set_origin(form.origin.clone());
+            server.listen = form.listen.text.trim().to_string();
+            server.server_name = form.server_name.text.trim().to_string();
+            server.extra_directives = form.extra.text.clone();
+            for location in &form.locations {
+                let mut vm = LocationVm::default();
+                vm.set_origin(location.origin.clone());
+                vm.path = location.path.text.trim().to_string();
+                vm.proxy_pass = location.proxy_pass.text.trim().to_string();
+                vm.host_header = location.host_header.text.trim().to_string();
+                vm.http_version_11 = location.http_version_11;
+                vm.buffering_off = location.buffering_off;
+                vm.extra_directives = location.extra.text.clone();
+                server.locations.push(vm);
+            }
+            servers.push(server);
+        }
+        Ok(servers)
+    }
+
+    pub fn validate(&mut self) {
+        let Ok(servers) = self.server_vms() else {
+            self.warnings = vec!["Не удалось собрать серверы из формы.".into()];
+            return;
+        };
+        self.warnings = self
+            .doc
+            .as_ref()
+            .map(|document| document.validate(&servers))
+            .unwrap_or_default();
+    }
+
+    pub fn save(&mut self) -> Result<(), String> {
+        let path = self
+            .path()
+            .ok_or_else(|| "Каталог проекта не найден".to_string())?;
+        if self.mode == EditorMode::Raw {
+            let document = NginxDocument::parse(&self.raw.text)
+                .map_err(|error| format!("nginx-proxy.conf: {error}"))?;
+            let text = self.raw.text.clone();
+            FileIo::write(&path, &self.raw.text).map_err(|error| error.to_string())?;
+            self.adopt(document, &text);
+            return Ok(());
+        }
+        let servers = self.server_vms()?;
+        let mut document = self
+            .doc
+            .clone()
+            .ok_or_else(|| "nginx-proxy.conf не загружен".to_string())?;
+        document
+            .apply(&servers)
+            .map_err(|error| error.to_string())?;
+        let rendered = document.render();
+        FileIo::write(&path, &rendered).map_err(|error| error.to_string())?;
+        self.raw = form_text(&rendered);
+        self.warnings = document.validate(&servers);
+        self.doc = Some(document);
+        self.dirty = false;
+        self.error = None;
+        Ok(())
+    }
+
+    fn path(&self) -> Option<PathBuf> {
+        self.layout.as_ref().map(ProjectLayout::nginx_conf)
+    }
+}
+
+impl From<ServerVm> for ServerForm {
+    fn from(server: ServerVm) -> Self {
+        let origin = server.origin().cloned();
+        Self {
+            origin,
+            listen: form_text(&server.listen),
+            server_name: form_text(&server.server_name),
+            extra: form_text(&server.extra_directives),
+            locations: server
+                .locations
+                .into_iter()
+                .map(|location| LocationForm {
+                    origin: location.origin().cloned(),
+                    path: form_text(&location.path),
+                    proxy_pass: form_text(&location.proxy_pass),
+                    host_header: form_text(&location.host_header),
+                    http_version_11: location.http_version_11,
+                    buffering_off: location.buffering_off,
+                    extra: form_text(&location.extra_directives),
+                })
+                .collect(),
+        }
+    }
+}
+
+// ------------------------------------------------------------------------ env
+
+#[derive(Default)]
+pub struct EnvPage {
+    pub layout: Option<ProjectLayout>,
+    pub mode: EditorMode,
+    pub doc: Option<EnvDocument>,
+    pub entries: Vec<EnvForm>,
+    pub workspace: TextEdit,
+    pub raw: TextEdit,
+    pub dirty: bool,
+    pub error: Option<String>,
+    pub load_error: Option<String>,
+}
+
+pub struct EnvForm {
+    pub key: TextEdit,
+    pub value: TextEdit,
+    pub leading: Vec<String>,
+}
+
+impl EnvPage {
+    pub fn load(&mut self, layout: &ProjectLayout) {
+        self.layout = Some(layout.clone());
+        let path = layout.env_file();
+        let text = match FileIo::read(&path) {
+            Ok(text) => text,
+            Err(error) => {
+                self.load_error = Some(error.to_string());
+                return;
+            }
+        };
+        let document = EnvDocument::parse(&text);
+        self.entries = document
+            .entries
+            .iter()
+            .map(|entry| EnvForm {
+                key: form_text(&entry.key),
+                value: form_text(&entry.value),
+                leading: entry.leading.clone(),
+            })
+            .collect();
+        self.workspace = form_text(document.value("WORKSPACE").unwrap_or(""));
+        self.raw = form_text(&text);
+        self.doc = Some(document);
+        self.dirty = false;
+        self.error = None;
+        self.load_error = None;
+    }
+
+    pub fn to_raw(&mut self) {
+        if let Some(mut document) = self.doc.clone() {
+            self.apply_forms(&mut document);
+            self.raw = form_text(&document.render());
+            self.doc = Some(document);
+        }
+        self.mode = EditorMode::Raw;
+    }
+
+    pub fn to_form(&mut self) {
+        if !self.raw.text.trim().is_empty() {
+            let text = self.raw.text.clone();
+            let document = EnvDocument::parse(&text);
+            self.adopt(document, &text);
+        }
+        self.dirty = true;
+        self.mode = EditorMode::Form;
+    }
+
+    fn adopt(&mut self, document: EnvDocument, raw_text: &str) {
+        self.entries = document
+            .entries
+            .iter()
+            .map(|entry| EnvForm {
+                key: form_text(&entry.key),
+                value: form_text(&entry.value),
+                leading: entry.leading.clone(),
+            })
+            .collect();
+        self.workspace = form_text(document.value("WORKSPACE").unwrap_or(""));
+        self.raw = form_text(raw_text);
+        self.doc = Some(document);
+        self.dirty = false;
+        self.error = None;
+    }
+
+    fn apply_forms(&self, document: &mut EnvDocument) {
+        let mut entries: Vec<EnvEntry> = self
+            .entries
+            .iter()
+            .filter(|entry| !entry.key.text.trim().is_empty())
+            .map(|entry| EnvEntry {
+                key: entry.key.text.trim().to_string(),
+                value: entry.value.text.clone(),
+                leading: entry.leading.clone(),
+            })
+            .collect();
+        let workspace = self.workspace.text.trim();
+        match entries.iter_mut().find(|entry| entry.key == "WORKSPACE") {
+            Some(entry) => entry.value = workspace.to_string(),
+            None => entries.insert(0, EnvEntry::new("WORKSPACE", workspace)),
+        }
+        document.entries = entries;
+    }
+
+    pub fn save(&mut self) -> Result<(), String> {
+        let path = self
+            .path()
+            .ok_or_else(|| "Каталог проекта не найден".to_string())?;
+        let document = if self.mode == EditorMode::Raw {
+            EnvDocument::parse(&self.raw.text)
+        } else {
+            let mut document = self.doc.clone().unwrap_or_default();
+            self.apply_forms(&mut document);
+            document
+        };
+        let rendered = document.render();
+        FileIo::write(&path, &rendered).map_err(|error| error.to_string())?;
+        self.adopt(document, &rendered);
+        self.workspace = self
+            .doc
+            .as_ref()
+            .and_then(|document| document.value("WORKSPACE"))
+            .map(form_text)
+            .unwrap_or_default();
+        Ok(())
+    }
+
+    fn path(&self) -> Option<PathBuf> {
+        self.layout.as_ref().map(ProjectLayout::env_file)
+    }
+
+    pub fn add_entry(&mut self) {
+        self.entries.push(EnvForm {
+            key: form_text(""),
+            value: form_text(""),
+            leading: Vec::new(),
+        });
+        self.dirty = true;
+    }
+}
+
+// --------------------------------------------------------------------- docker
+
+#[derive(Default)]
+pub struct DockerPage {
+    pub containers: Vec<ContainerStatus>,
+    pub error: Option<String>,
+    pub loading: bool,
+    pub busy: Option<String>,
+    pub result: Option<(String, bool)>,
+    pub logs: String,
+    pub logs_visible: bool,
+    pub password: Option<String>,
+}
+
+impl DockerPage {
+    pub fn apply(&mut self, result: PsResult) {
+        self.error = result.error;
+        if self.error.is_none() {
+            self.containers = result.containers;
+        }
+    }
+
+    pub fn environment(&self) -> ocbox_core::EnvironmentState {
+        ocbox_core::EnvironmentState::of(&self.containers)
+    }
+
+    pub fn state_label(&self) -> &'static str {
+        let state = self.environment();
+        if state.all_running {
+            "Работает"
+        } else if state.any_running {
+            "Частично запущено"
+        } else if self.error.is_some() {
+            "Docker недоступен"
+        } else {
+            "Остановлено"
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+
+    fn temp_layout() -> ProjectLayout {
+        let dir = std::env::temp_dir().join(format!(
+            "ocbox-state-test-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        ProjectLayout::new(dir)
+    }
+
+    #[test]
+    fn proxy_save_keeps_comments_and_edits_host() {
+        let layout = temp_layout();
+        std::fs::write(
+            layout.nginx_conf(),
+            include_str!("../../../docker-opencode/nginx-proxy.conf"),
+        )
+        .unwrap();
+        let mut page = ProxyPage::default();
+        page.load(&layout);
+        page.servers[3].locations[0].host_header = form_text("example.local");
+        page.dirty = true;
+        page.save().unwrap();
+
+        let text = FileIo::read(&layout.nginx_conf()).unwrap();
+        assert!(text.contains("proxy_set_header Host example.local;"));
+        assert!(text.contains("Сервер (llama-server/mlx и т.п.)"));
+        assert!(text.contains("# Проксирование UI opencode (порт 4096)"));
+        assert!(text.contains("events {"));
+    }
+
+    #[test]
+    fn models_save_preserves_unknown_keys() {
+        let layout = temp_layout();
+        let json = r#"{
+  "$schema": "x",
+  "custom": {"nested": true},
+  "providers": {
+    "p": {
+      "name": "P",
+      "settings": {"baseURL": "http://p:1/v1", "timeout": 30},
+      "models": {"m": {"name": "M", "reasoning": true}}
+    }
+  },
+  "permissions": []
+}
+"#;
+        std::fs::write(layout.opencode_json(), json).unwrap();
+        let mut page = ModelsPage::default();
+        page.load(&layout);
+        page.providers[0].base_url = form_text("http://p:2/v1");
+        page.dirty = true;
+        page.save().unwrap();
+
+        let text = FileIo::read(&layout.opencode_json()).unwrap();
+        assert!(text.contains("\"http://p:2/v1\""));
+        assert!(text.contains("\"timeout\": 30"));
+        assert!(text.contains("\"reasoning\": true"));
+        assert!(text.contains("\"custom\""));
+    }
+
+    #[test]
+    fn env_save_keeps_comments_and_workspace() {
+        let layout = temp_layout();
+        std::fs::write(
+            layout.env_file(),
+            include_str!("../../../docker-opencode/.env.example"),
+        )
+        .unwrap();
+        let mut page = EnvPage::default();
+        page.load(&layout);
+        page.workspace = form_text("/tmp/my project");
+        page.dirty = true;
+        page.save().unwrap();
+
+        let text = FileIo::read(&layout.env_file()).unwrap();
+        assert!(text.contains("WORKSPACE=\"/tmp/my project\""));
+        assert!(text.contains("# Каталог кода, который монтируется в /workspace."));
+        assert!(text.contains("OPENCODE_CONFIG="));
+    }
+}

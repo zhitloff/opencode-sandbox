@@ -1,0 +1,746 @@
+//! All docker access lives here. Methods are synchronous and may block; the UI
+//! runs them on background threads and then applies the result to its state.
+
+use std::io::{BufRead, BufReader};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+use regex::Regex;
+use serde_json::Value;
+
+use crate::config::ProjectLayout;
+
+/// State of one container from `docker compose ps`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ContainerStatus {
+    pub service: String,
+    pub name: String,
+    pub state: String,
+    pub status: String,
+    pub ports: String,
+}
+
+impl ContainerStatus {
+    pub fn running(&self) -> bool {
+        self.state.eq_ignore_ascii_case("running")
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct CommandResult {
+    pub command: Vec<String>,
+    pub exit_code: i32,
+    pub output: String,
+}
+
+impl CommandResult {
+    pub fn ok(&self) -> bool {
+        self.exit_code == 0
+    }
+
+    pub fn command_line(&self) -> String {
+        self.command.join(" ")
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct PsResult {
+    pub containers: Vec<ContainerStatus>,
+    pub error: Option<String>,
+}
+
+impl PsResult {
+    pub fn ok(&self) -> bool {
+        self.error.is_none()
+    }
+}
+
+/// Derived environment state the UI uses to enable commands.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct EnvironmentState {
+    pub any: bool,
+    pub any_running: bool,
+    pub all_running: bool,
+    pub opencode_running: bool,
+    pub proxy_running: bool,
+}
+
+impl EnvironmentState {
+    pub fn of(containers: &[ContainerStatus]) -> Self {
+        let any = !containers.is_empty();
+        let broken = containers.iter().any(is_broken);
+        let any_running = containers.iter().any(ContainerStatus::running);
+        let opencode_running = is_running(containers, "opencode");
+        let proxy_running = is_running(containers, "proxy");
+        let all_running = any
+            && !broken
+            && opencode_running
+            && proxy_running
+            && containers.iter().all(ContainerStatus::running);
+        Self {
+            any,
+            any_running,
+            all_running,
+            opencode_running,
+            proxy_running,
+        }
+    }
+
+    pub fn can_restart(containers: &[ContainerStatus], service: &str) -> bool {
+        containers
+            .iter()
+            .any(|item| matches_service(item, service) && (item.running() || is_broken(item)))
+    }
+}
+
+pub fn is_broken(container: &ContainerStatus) -> bool {
+    matches!(
+        container.state.to_lowercase().as_str(),
+        "restarting" | "created" | "dead"
+    )
+}
+
+fn is_running(items: &[ContainerStatus], service: &str) -> bool {
+    items
+        .iter()
+        .any(|item| matches_service(item, service) && item.running())
+}
+
+fn matches_service(item: &ContainerStatus, service: &str) -> bool {
+    let key = service.to_lowercase();
+    let name = item.name.to_lowercase();
+    key == item.service.to_lowercase() || key == name || name.ends_with(&format!("-{key}"))
+}
+
+/// A running log stream; it can be stopped at any time.
+pub struct LogStream {
+    child: Arc<Mutex<Option<Child>>>,
+    finished: Arc<AtomicBool>,
+}
+
+impl LogStream {
+    pub fn running(&self) -> bool {
+        !self.finished.load(Ordering::Relaxed)
+    }
+
+    pub fn stop(&self) {
+        if let Ok(mut guard) = self.child.lock() {
+            if let Some(child) = guard.as_mut() {
+                let _ = child.kill();
+            }
+        }
+    }
+}
+
+pub struct DockerService {
+    layout: ProjectLayout,
+    docker_binary: String,
+}
+
+impl DockerService {
+    pub fn new(layout: ProjectLayout) -> Self {
+        let docker_binary = find_docker();
+        Self {
+            layout,
+            docker_binary,
+        }
+    }
+
+    pub fn layout(&self) -> &ProjectLayout {
+        &self.layout
+    }
+
+    pub fn docker_binary(&self) -> &str {
+        &self.docker_binary
+    }
+
+    pub fn compose_command_line(&self) -> String {
+        format!(
+            "{} compose -f {} --project-directory {}",
+            self.docker_binary,
+            self.layout.compose_file().display(),
+            self.layout.root().display()
+        )
+    }
+
+    pub fn up(&self) -> CommandResult {
+        self.run_compose(&["up", "-d"], 600)
+    }
+
+    /// Building the image installs a full toolchain and may take a long time.
+    pub fn build(&self) -> CommandResult {
+        self.run_compose(&["build"], 1800)
+    }
+
+    pub fn down(&self) -> CommandResult {
+        self.run_compose(&["down"], 600)
+    }
+
+    pub fn restart_opencode(&self) -> CommandResult {
+        self.run_compose(&["restart", "opencode"], 600)
+    }
+
+    pub fn restart_proxy(&self) -> CommandResult {
+        self.run_compose(&["restart", "proxy"], 600)
+    }
+
+    pub fn restart_all(&self) -> CommandResult {
+        self.run_compose(&["restart"], 600)
+    }
+
+    pub fn check_compose_config(&self) -> CommandResult {
+        self.run_compose(&["config", "-q"], 60)
+    }
+
+    /// Validates an nginx config the official way, with `nginx -t`.
+    pub fn check_nginx(&self, config: &Path) -> CommandResult {
+        let command = vec![
+            self.docker_binary.clone(),
+            "run".into(),
+            "--rm".into(),
+            "-v".into(),
+            format!("{}:/etc/nginx/nginx.conf:ro", config.display()),
+            "nginx:alpine".into(),
+            "nginx".into(),
+            "-t".into(),
+        ];
+        self.execute(command, 120)
+    }
+
+    pub fn check_docker(&self) -> CommandResult {
+        self.execute(
+            vec![
+                self.docker_binary.clone(),
+                "version".into(),
+                "--format".into(),
+                "{{.Server.Version}}".into(),
+            ],
+            20,
+        )
+    }
+
+    pub fn ps(&self) -> PsResult {
+        let result = self.run_compose(&["ps", "--format", "json"], 30);
+        if !result.ok() {
+            let message = if result.output.trim().is_empty() {
+                format!("docker compose ps завершился с кодом {}", result.exit_code)
+            } else {
+                result.output
+            };
+            PsResult {
+                containers: Vec::new(),
+                error: Some(message),
+            }
+        } else {
+            PsResult {
+                containers: parse_ps(&result.output),
+                error: None,
+            }
+        }
+    }
+
+    pub fn logs_snapshot(&self, tail: usize) -> CommandResult {
+        self.run_compose(
+            &[
+                "logs",
+                "--no-color",
+                "--tail",
+                &tail.to_string(),
+                "opencode",
+            ],
+            60,
+        )
+    }
+
+    /// Logs of both services (for the password and general troubleshooting).
+    pub fn logs_both(&self, tail: usize) -> CommandResult {
+        self.run_compose(
+            &[
+                "logs",
+                "--no-color",
+                "--tail",
+                &tail.to_string(),
+                "opencode",
+                "proxy",
+            ],
+            60,
+        )
+    }
+
+    pub fn follow_logs<F, G>(&self, tail: usize, on_line: F, on_exit: G) -> LogStream
+    where
+        F: Fn(String) + Send + 'static,
+        G: Fn(i32) + Send + 'static,
+    {
+        let command = self.compose_command(&[
+            "logs".to_string(),
+            "-f".into(),
+            "--no-color".into(),
+            "--tail".into(),
+            tail.to_string(),
+            "opencode".into(),
+            "proxy".into(),
+        ]);
+        let mut process = Command::new(&command[0]);
+        process.args(&command[1..]);
+        process.current_dir(self.layout.root());
+        process.stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut child = match process.spawn() {
+            Ok(child) => child,
+            Err(error) => {
+                on_line(format!("Не удалось запустить docker: {error}"));
+                on_exit(-1);
+                return LogStream {
+                    child: Arc::new(Mutex::new(None)),
+                    finished: Arc::new(AtomicBool::new(true)),
+                };
+            }
+        };
+        let stdout = child.stdout.take();
+        let stderr = child.stderr.take();
+        let child = Arc::new(Mutex::new(Some(child)));
+        let finished = Arc::new(AtomicBool::new(false));
+        let thread_child = Arc::clone(&child);
+        let thread_finished = Arc::clone(&finished);
+        std::thread::spawn(move || {
+            let reader = std::thread::spawn(move || {
+                if let Some(stream) = stdout {
+                    read_stream(stream, &on_line);
+                }
+                if let Some(stream) = stderr {
+                    read_stream(stream, &on_line);
+                }
+            });
+            let code = loop {
+                let status = thread_child.lock().ok().and_then(|mut guard| {
+                    guard
+                        .as_mut()
+                        .and_then(|child| child.try_wait().ok().flatten())
+                });
+                if let Some(status) = status {
+                    break status.code().unwrap_or(-1);
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            };
+            let _ = reader.join();
+            thread_finished.store(true, Ordering::Relaxed);
+            on_exit(code);
+        });
+        LogStream { child, finished }
+    }
+
+    fn run_compose(&self, args: &[&str], timeout_seconds: u64) -> CommandResult {
+        let args: Vec<String> = args.iter().map(|arg| (*arg).to_string()).collect();
+        self.execute(self.compose_command(&args), timeout_seconds)
+    }
+
+    fn compose_command(&self, args: &[String]) -> Vec<String> {
+        let mut command = vec![
+            self.docker_binary.clone(),
+            "compose".into(),
+            "-f".into(),
+            self.layout.compose_file().to_string_lossy().into_owned(),
+            "--project-directory".into(),
+            self.layout.root().to_string_lossy().into_owned(),
+        ];
+        command.extend(args.iter().cloned());
+        command
+    }
+
+    fn execute(&self, command: Vec<String>, timeout_seconds: u64) -> CommandResult {
+        let mut process = Command::new(&command[0]);
+        process.args(&command[1..]);
+        process.current_dir(self.layout.root());
+        process.stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut child = match process.spawn() {
+            Ok(child) => child,
+            Err(error) => {
+                return CommandResult {
+                    command,
+                    exit_code: -1,
+                    output: format!("Не удалось запустить docker: {error}"),
+                };
+            }
+        };
+
+        let stdout = child.stdout.take();
+        let stderr = child.stderr.take();
+        let out_thread = std::thread::spawn(move || {
+            let mut text = String::new();
+            if let Some(stream) = stdout {
+                collect_stream(stream, &mut text);
+            }
+            text
+        });
+        let err_thread = std::thread::spawn(move || {
+            let mut text = String::new();
+            if let Some(stream) = stderr {
+                collect_stream(stream, &mut text);
+            }
+            text
+        });
+
+        let deadline = Instant::now() + Duration::from_secs(timeout_seconds);
+        let mut timed_out = false;
+        let exit_code = loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break status.code().unwrap_or(-1),
+                Ok(None) => {
+                    if Instant::now() >= deadline {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        timed_out = true;
+                        break -1;
+                    }
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                Err(_) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break -1;
+                }
+            }
+        };
+
+        let mut output = out_thread.join().unwrap_or_default();
+        let errors = err_thread.join().unwrap_or_default();
+        if !errors.is_empty() {
+            if !output.is_empty() && !output.ends_with('\n') {
+                output.push('\n');
+            }
+            output.push_str(&errors);
+        }
+        if timed_out {
+            output.push_str(&format!(
+                "\nКоманда не завершилась за {timeout_seconds} с и была остановлена."
+            ));
+        } else {
+            output = output.trim_end().to_string();
+        }
+        CommandResult {
+            command,
+            exit_code,
+            output,
+        }
+    }
+}
+
+fn collect_stream<R: std::io::Read>(stream: R, text: &mut String) {
+    let reader = BufReader::new(stream);
+    for line in reader.lines() {
+        let Ok(line) = line else { break };
+        text.push_str(&strip_ansi(&line));
+        text.push('\n');
+    }
+}
+
+fn read_stream<R: std::io::Read>(stream: R, on_line: &impl Fn(String)) {
+    let reader = BufReader::new(stream);
+    for line in reader.lines() {
+        let Ok(line) = line else { break };
+        on_line(strip_ansi(&line));
+    }
+}
+
+fn ansi_regex() -> &'static Regex {
+    static ANSI: OnceLock<Regex> = OnceLock::new();
+    ANSI.get_or_init(|| Regex::new("\u{1B}\\[[;?0-9]*[a-zA-Z]").expect("valid ANSI regex"))
+}
+
+pub fn strip_ansi(text: &str) -> String {
+    ansi_regex().replace_all(text, "").into_owned()
+}
+
+pub fn parse_ps(output: &str) -> Vec<ContainerStatus> {
+    let mut containers = Vec::new();
+    let text = output.trim();
+    if text.is_empty() {
+        return containers;
+    }
+    if text.starts_with('[') {
+        if let Ok(value) = serde_json::from_str::<Value>(text) {
+            collect_ps(&value, &mut containers);
+        }
+        return containers;
+    }
+    for line in text.lines() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        if let Ok(value) = serde_json::from_str::<Value>(line) {
+            collect_ps(&value, &mut containers);
+        }
+    }
+    containers
+}
+
+fn collect_ps(node: &Value, containers: &mut Vec<ContainerStatus>) {
+    if let Some(array) = node.as_array() {
+        for item in array {
+            collect_ps(item, containers);
+        }
+        return;
+    }
+    let service = node.get("Service").and_then(Value::as_str).unwrap_or("");
+    let name = node.get("Name").and_then(Value::as_str).unwrap_or("");
+    if service.is_empty() && name.is_empty() {
+        return;
+    }
+    containers.push(ContainerStatus {
+        service: service.to_string(),
+        name: name.to_string(),
+        state: node
+            .get("State")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
+        status: node
+            .get("Status")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
+        ports: format_ports(node.get("Publishers")),
+    });
+}
+
+fn format_ports(publishers: Option<&Value>) -> String {
+    let Some(array) = publishers.and_then(Value::as_array) else {
+        return String::new();
+    };
+    let mut ports = Vec::new();
+    for publisher in array {
+        let published = publisher
+            .get("PublishedPort")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        let target = publisher
+            .get("TargetPort")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        if target == 0 {
+            continue;
+        }
+        let protocol = publisher
+            .get("Protocol")
+            .and_then(Value::as_str)
+            .unwrap_or("tcp");
+        if published == 0 {
+            ports.push(format!("{target}/{protocol}"));
+        } else {
+            ports.push(format!("{published}→{target}/{protocol}"));
+        }
+    }
+    ports.join(", ")
+}
+
+fn is_executable(path: &Path) -> bool {
+    let Ok(metadata) = std::fs::metadata(path) else {
+        return false;
+    };
+    if !metadata.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        metadata.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
+fn find_docker() -> String {
+    if let Some(configured) = std::env::var_os("DOCKER_BIN") {
+        let text = configured.to_string_lossy();
+        if !text.trim().is_empty() {
+            return text.trim().to_string();
+        }
+    }
+    let home = crate::config::home_dir().unwrap_or_else(|| PathBuf::from("."));
+    let candidates = [
+        PathBuf::from("/opt/homebrew/bin/docker"),
+        PathBuf::from("/usr/local/bin/docker"),
+        home.join(".docker/bin/docker"),
+        PathBuf::from("/Applications/Docker.app/Contents/Resources/bin/docker"),
+        PathBuf::from("/Applications/OrbStack.app/Contents/MacOS/xbin/docker"),
+        PathBuf::from(
+            "/Applications/Rancher Desktop.app/Contents/Resources/resources/darwin/bin/docker",
+        ),
+        PathBuf::from("/usr/bin/docker"),
+    ];
+    for candidate in candidates {
+        if is_executable(&candidate) {
+            return candidate.to_string_lossy().into_owned();
+        }
+    }
+    "docker".into()
+}
+
+/// Extracts the opencode UI password from logs.
+pub struct LogParser;
+
+impl LogParser {
+    pub fn find_password(text: &str) -> Option<String> {
+        if text.trim().is_empty() {
+            return None;
+        }
+        static PASSWORD: OnceLock<Regex> = OnceLock::new();
+        let pattern = PASSWORD.get_or_init(|| {
+            Regex::new(r"(?iu)(?:password|passwd|пароль)\s*(?:[:=]\s*)?(\S+)")
+                .expect("valid password regex")
+        });
+        let mut last = None;
+        for line in text.lines() {
+            if let Some(captures) = pattern.captures(line) {
+                let candidate = captures.get(1).map(|m| m.as_str().trim()).unwrap_or("");
+                if !candidate.is_empty() {
+                    last = Some(candidate.to_string());
+                }
+            }
+        }
+        last
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn status(state: &str, service: &str, name: &str) -> ContainerStatus {
+        ContainerStatus {
+            service: service.into(),
+            name: name.into(),
+            state: state.into(),
+            status: String::new(),
+            ports: String::new(),
+        }
+    }
+
+    #[test]
+    fn empty_environment_has_nothing_to_stop_or_restart() {
+        let state = EnvironmentState::of(&[]);
+        assert!(!state.any);
+        assert!(!state.any_running);
+        assert!(!state.all_running);
+        assert!(!state.opencode_running);
+        assert!(!state.proxy_running);
+    }
+
+    #[test]
+    fn fully_running_environment_is_complete() {
+        let state = EnvironmentState::of(&[
+            status("running", "opencode", "opencode"),
+            status("running", "proxy", "opencode-proxy"),
+        ]);
+        assert!(state.any && state.any_running && state.all_running);
+        assert!(state.opencode_running && state.proxy_running);
+    }
+
+    #[test]
+    fn partially_running_environment_is_not_complete() {
+        let state = EnvironmentState::of(&[
+            status("running", "opencode", "opencode"),
+            status("exited", "proxy", "opencode-proxy"),
+        ]);
+        assert!(state.any_running && !state.all_running);
+        assert!(state.opencode_running && !state.proxy_running);
+    }
+
+    #[test]
+    fn created_or_restarting_container_is_broken() {
+        let state = EnvironmentState::of(&[
+            status("created", "opencode", "opencode"),
+            status("running", "proxy", "opencode-proxy"),
+        ]);
+        assert!(!state.all_running && !state.opencode_running && state.proxy_running);
+        assert!(is_broken(&status("restarting", "proxy", "opencode-proxy")));
+    }
+
+    #[test]
+    fn proxy_name_does_not_count_as_opencode() {
+        let state = EnvironmentState::of(&[status("running", "", "opencode-proxy")]);
+        assert!(state.any_running && !state.all_running);
+        assert!(!state.opencode_running && state.proxy_running);
+    }
+
+    #[test]
+    fn detects_containers_by_service_when_name_differs() {
+        let state = EnvironmentState::of(&[
+            status("running", "opencode", "custom-opencode-name"),
+            status("running", "proxy", "custom-proxy-name"),
+        ]);
+        assert!(state.opencode_running && state.proxy_running && state.all_running);
+    }
+
+    #[test]
+    fn restartable_only_when_running_or_broken() {
+        assert!(EnvironmentState::can_restart(
+            &[status("running", "opencode", "opencode")],
+            "opencode"
+        ));
+        assert!(EnvironmentState::can_restart(
+            &[status("restarting", "opencode", "opencode")],
+            "opencode"
+        ));
+        assert!(!EnvironmentState::can_restart(
+            &[status("exited", "opencode", "opencode")],
+            "opencode"
+        ));
+        assert!(!EnvironmentState::can_restart(&[], "opencode"));
+    }
+
+    #[test]
+    fn parses_json_array_and_lines() {
+        let array = r#"[{"Service":"opencode","Name":"opencode","State":"running","Status":"Up","Publishers":[{"PublishedPort":4096,"TargetPort":4096,"Protocol":"tcp"}]}]"#;
+        let parsed = parse_ps(array);
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].ports, "4096→4096/tcp");
+
+        let lines =
+            "{\"Service\":\"opencode\",\"Name\":\"opencode\",\"State\":\"running\"}\nnot json\n";
+        assert_eq!(parse_ps(lines).len(), 1);
+    }
+
+    #[test]
+    fn extracts_password_without_separator() {
+        let logs = "server listening on http://0.0.0.0:4096\nserver password oIqQuLteybdE3wZ4BL6CobW-9geOKiqilLiBtlZtWok\n";
+        assert_eq!(
+            LogParser::find_password(logs).as_deref(),
+            Some("oIqQuLteybdE3wZ4BL6CobW-9geOKiqilLiBtlZtWok")
+        );
+    }
+
+    #[test]
+    fn extracts_password_with_colon_or_equals() {
+        assert_eq!(
+            LogParser::find_password("Password: abc123").as_deref(),
+            Some("abc123")
+        );
+        assert_eq!(
+            LogParser::find_password("password=def456").as_deref(),
+            Some("def456")
+        );
+        assert_eq!(
+            LogParser::find_password("Пароль: xyz").as_deref(),
+            Some("xyz")
+        );
+    }
+
+    #[test]
+    fn takes_last_password_and_ignores_missing() {
+        assert_eq!(
+            LogParser::find_password("password first\npassword second\n").as_deref(),
+            Some("second")
+        );
+        assert_eq!(
+            LogParser::find_password("server listening on http://0.0.0.0:4096"),
+            None
+        );
+        assert_eq!(LogParser::find_password(""), None);
+    }
+}

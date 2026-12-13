@@ -1,0 +1,11 @@
+[package]
+name = "ocbox-core"
+description = "Platform-independent core for OpenCode Sandbox: layout, configs, nginx, docker"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde_json = { workspace = true }
+regex = { workspace = true }
