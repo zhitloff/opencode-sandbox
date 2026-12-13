@@ -445,6 +445,8 @@ pub struct ModelsPage {
 }
 
 pub struct ProviderForm {
+    /// Поля открыты для правки только после нажатия «Редактировать».
+    pub editing: bool,
     pub id: TextEdit,
     pub name: TextEdit,
     pub package: TextEdit,
@@ -455,6 +457,8 @@ pub struct ProviderForm {
 impl ProviderForm {
     pub fn blank() -> Self {
         Self {
+            // Новый провайдер сразу ждёт заполнения.
+            editing: true,
             id: form_text(""),
             name: form_text(""),
             package: form_text("@opencode/ai/providers/openai-compatible"),
@@ -537,6 +541,7 @@ impl ModelsPage {
             .providers()
             .into_iter()
             .map(|provider| ProviderForm {
+                editing: false,
                 id: form_text(&provider.id),
                 name: form_text(&provider.name),
                 package: form_text(&provider.package),
@@ -651,6 +656,9 @@ impl ModelsPage {
         FileIo::write(&path, &rendered).map_err(|error| error.to_string())?;
         self.raw = form_text(&rendered);
         self.doc = Some(document);
+        self.providers
+            .iter_mut()
+            .for_each(|provider| provider.editing = false);
         self.dirty = false;
         self.error = None;
         Ok(())

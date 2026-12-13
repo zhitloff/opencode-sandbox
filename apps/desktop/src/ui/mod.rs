@@ -8,7 +8,7 @@ mod overview;
 mod proxy;
 
 use rune::tok::{self, Theme};
-use rune::{Color, Cx, El, ScrollSpec, col, el, row, text};
+use rune::{Color, Cx, El, ScrollSpec, Shadow, col, el, row, text};
 
 use crate::state::{Section, State};
 use components::*;
@@ -80,11 +80,7 @@ fn sidebar(s: &State, t: Theme) -> El {
 
 /// Пустая полоса под кнопками окна macOS; за неё же удобно тянуть окно.
 fn titlebar_band(t: Theme) -> El {
-    el()
-        .w_full()
-        .h(TITLEBAR_BAND)
-        .fill(t.bg)
-        .window_drag()
+    el().w_full().h(TITLEBAR_BAND).fill(t.bg).window_drag()
 }
 
 fn brand(s: &State, t: Theme) -> El {
@@ -250,13 +246,25 @@ fn footer(s: &State, t: Theme) -> El {
 }
 
 fn header(s: &State, t: Theme) -> El {
-    let save = button(
+    let dirty = s.any_dirty();
+    let mut save = button(
         "Сохранить",
         ButtonKind::Primary,
-        s.any_dirty(),
+        dirty,
         t,
         |s: &mut State| s.save_all(),
     );
+    // Пока есть несохранённые изменения, кнопка горит акцентным ореолом.
+    if dirty {
+        save = save.box_shadow(Shadow {
+            x: 0.0,
+            y: 2.0,
+            blur: 18.0,
+            spread: 0.0,
+            color: accent().alpha(0.5),
+            inset: false,
+        });
+    }
     col()
         .w_full()
         .child(

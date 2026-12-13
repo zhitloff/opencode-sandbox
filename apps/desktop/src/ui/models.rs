@@ -1,7 +1,7 @@
 //! OpenCode page: providers with their models and the agent's permission rules.
 
 use rune::tok::Theme;
-use rune::{El, col, row, text};
+use rune::{El, TextEdit, col, row, text};
 
 use crate::state::{EditorMode, ModelForm, OpencodeTab, PermissionForm, ProviderForm, State};
 use crate::ui::components::*;
@@ -158,7 +158,7 @@ fn editor(s: &State, t: Theme) -> El {
     let index = s.models.selected;
 
     let list = provider_list(s, t);
-    let detail = provider_detail(s, t, provider, index);
+    let detail = provider_detail(t, provider, index);
 
     row()
         .w_full()
@@ -233,76 +233,106 @@ fn provider_list(s: &State, t: Theme) -> El {
     list
 }
 
-fn provider_detail(_s: &State, t: Theme, provider: &ProviderForm, index: usize) -> El {
+fn provider_detail(t: Theme, provider: &ProviderForm, index: usize) -> El {
+    let editing = provider.editing;
+    let toggle = if editing {
+        button(
+            "Готово",
+            ButtonKind::Primary,
+            true,
+            t,
+            move |s: &mut State| {
+                if let Some(provider) = s.models.providers.get_mut(index) {
+                    provider.editing = false;
+                }
+            },
+        )
+    } else {
+        button(
+            "Редактировать",
+            ButtonKind::Secondary,
+            true,
+            t,
+            move |s: &mut State| {
+                if let Some(provider) = s.models.providers.get_mut(index) {
+                    provider.editing = true;
+                }
+            },
+        )
+    };
+
     let mut detail = card(t)
         .child(
             row()
                 .w_full()
                 .justify_between()
                 .center_y()
+                .gap(12.0)
                 .child(card_title(
                     t,
                     "Настройки провайдера",
-                    "Ключ, имя и адрес OpenAI-совместимого API.",
-                ))
-                .child(button(
-                    "Удалить",
-                    ButtonKind::Danger,
-                    true,
-                    t,
-                    move |s: &mut State| {
-                        if index < s.models.providers.len() {
-                            s.models.providers.remove(index);
-                            s.models.selected = s
-                                .models
-                                .selected
-                                .min(s.models.providers.len().saturating_sub(1));
-                            s.models.dirty = true;
-                        }
+                    if editing {
+                        "Поля открыты для правки — изменения вступят в силу после сохранения."
+                    } else {
+                        "Ключ, имя и адрес OpenAI-совместимого API. Чтобы изменить, нажмите «Редактировать»."
                     },
-                )),
+                ))
+                .child(
+                    row()
+                        .gap(8.0)
+                        .center_y()
+                        .child(toggle)
+                        .child(button(
+                            "Удалить",
+                            ButtonKind::Danger,
+                            true,
+                            t,
+                            move |s: &mut State| {
+                                if index < s.models.providers.len() {
+                                    s.models.providers.remove(index);
+                                    s.models.selected = s
+                                        .models
+                                        .selected
+                                        .min(s.models.providers.len().saturating_sub(1));
+                                    s.models.dirty = true;
+                                }
+                            },
+                        )),
+                ),
         )
         .child(two_fields(
-            touch(
-                field(
-                    t,
-                    "ID (ключ)",
-                    &provider.id,
-                    "lmstudio",
-                    rune::edit_access(move |s: &mut State| &mut s.models.providers[index].id),
-                ),
-                |s: &mut State| s.models.dirty = true,
+            form_field(
+                t,
+                "ID (ключ)",
+                &provider.id,
+                "lmstudio",
+                editing,
+                rune::edit_access(move |s: &mut State| &mut s.models.providers[index].id),
             ),
-            touch(
-                field(
-                    t,
-                    "Отображаемое имя",
-                    &provider.name,
-                    "LM Studio",
-                    rune::edit_access(move |s: &mut State| &mut s.models.providers[index].name),
-                ),
-                |s: &mut State| s.models.dirty = true,
+            form_field(
+                t,
+                "Отображаемое имя",
+                &provider.name,
+                "LM Studio",
+                editing,
+                rune::edit_access(move |s: &mut State| &mut s.models.providers[index].name),
             ),
         ))
-        .child(touch(
-            field(
-                t,
-                "Пакет провайдера",
-                &provider.package,
-                "@opencode/ai/providers/openai-compatible",
-                rune::edit_access(move |s: &mut State| &mut s.models.providers[index].package),
-            ),
-            |s: &mut State| s.models.dirty = true,
+        .child(form_field(
+            t,
+            "Пакет провайдера",
+            &provider.package,
+            "@opencode/ai/providers/openai-compatible",
+            editing,
+            rune::edit_access(move |s: &mut State| &mut s.models.providers[index].package),
         ))
-        .child(touch(
-            field(
-                t,
-                "Base URL",
-                &provider.base_url,
-                "http://proxy:1234/v1",
-                rune::edit_access(move |s: &mut State| &mut s.models.providers[index].base_url),
-            ),
-            |s: &mut State| s.models.dirty = true,
+        .child(form_field(
+            t,
+            "Base URL",
+            &provider.base_url,
+            "http://proxy:1234/v1",
+            editing,
+            rune::edit_access(move |s: &mut State| &mut s.models.providers[index].base_url),
         ))
         .child(divider(t))
         .child(
@@ -310,6 +340,7 @@ fn provider_detail(_s: &State, t: Theme, provider: &ProviderForm, index: usize) 
                 .w_full()
                 .justify_between()
                 .center_y()
+                .gap(12.0)
                 .child(card_title(
                     t,
                     "Модели",
@@ -318,7 +349,7 @@ fn provider_detail(_s: &State, t: Theme, provider: &ProviderForm, index: usize) 
                 .child(button(
                     "Добавить модель",
                     ButtonKind::Secondary,
-                    true,
+                    editing,
                     t,
                     move |s: &mut State| {
                         if let Some(provider) = s.models.providers.get_mut(index) {
@@ -338,13 +369,38 @@ fn provider_detail(_s: &State, t: Theme, provider: &ProviderForm, index: usize) 
         );
     } else {
         for (model_index, model) in provider.models.iter().enumerate() {
-            detail = detail.child(model_row(t, model, index, model_index));
+            detail = detail.child(model_row(t, model, index, model_index, editing));
         }
     }
     detail
 }
 
-fn model_row(t: Theme, model: &ModelForm, provider_index: usize, model_index: usize) -> El {
+/// Поле провайдера: в режиме просмотра значение доступно только для чтения.
+fn form_field(
+    t: Theme,
+    label: &str,
+    edit: &TextEdit,
+    placeholder: &str,
+    editable: bool,
+    access: impl for<'a> Fn(&'a mut State) -> &'a mut TextEdit + 'static,
+) -> El {
+    if editable {
+        touch(
+            field(t, label, edit, placeholder, access),
+            |s: &mut State| s.models.dirty = true,
+        )
+    } else {
+        readonly_field(t, label, edit)
+    }
+}
+
+fn model_row(
+    t: Theme,
+    model: &ModelForm,
+    provider_index: usize,
+    model_index: usize,
+    editing: bool,
+) -> El {
     flat_card(t)
         .child(
             row()
@@ -359,7 +415,7 @@ fn model_row(t: Theme, model: &ModelForm, provider_index: usize, model_index: us
                 .child(button(
                     "Удалить",
                     ButtonKind::Ghost,
-                    true,
+                    editing,
                     t,
                     move |s: &mut State| {
                         if let Some(provider) = s.models.providers.get_mut(provider_index) {
@@ -372,42 +428,36 @@ fn model_row(t: Theme, model: &ModelForm, provider_index: usize, model_index: us
                 )),
         )
         .child(two_fields(
-            touch(
-                field(
-                    t,
-                    "ID модели",
-                    &model.id,
-                    "qwen3.6-35b",
-                    rune::edit_access(move |s: &mut State| {
-                        &mut s.models.providers[provider_index].models[model_index].id
-                    }),
-                ),
-                |s: &mut State| s.models.dirty = true,
-            ),
-            touch(
-                field(
-                    t,
-                    "Имя",
-                    &model.name,
-                    "Qwen 3.6 35B",
-                    rune::edit_access(move |s: &mut State| {
-                        &mut s.models.providers[provider_index].models[model_index].name
-                    }),
-                ),
-                |s: &mut State| s.models.dirty = true,
-            ),
-        ))
-        .child(touch(
-            field(
+            form_field(
                 t,
-                "modelID (необязательно)",
-                &model.model_id,
-                "имя модели на сервере",
+                "ID модели",
+                &model.id,
+                "qwen3.6-35b",
+                editing,
                 rune::edit_access(move |s: &mut State| {
-                    &mut s.models.providers[provider_index].models[model_index].model_id
+                    &mut s.models.providers[provider_index].models[model_index].id
                 }),
             ),
-            |s: &mut State| s.models.dirty = true,
+            form_field(
+                t,
+                "Имя",
+                &model.name,
+                "Qwen 3.6 35B",
+                editing,
+                rune::edit_access(move |s: &mut State| {
+                    &mut s.models.providers[provider_index].models[model_index].name
+                }),
+            ),
+        ))
+        .child(form_field(
+            t,
+            "modelID (необязательно)",
+            &model.model_id,
+            "имя модели на сервере",
+            editing,
+            rune::edit_access(move |s: &mut State| {
+                &mut s.models.providers[provider_index].models[model_index].model_id
+            }),
         ))
 }
 

@@ -8,7 +8,7 @@ mod ui;
 
 use ocbox_core::ContainerStatus;
 use rune::{App, AppSpec, Cx, El};
-use state::{OpencodeTab, Section, State};
+use state::{EditorMode, OpencodeTab, ProviderForm, Section, State};
 
 fn view(s: &State, cx: &mut Cx<State>) -> El {
     ui::view(s, cx)
@@ -163,5 +163,42 @@ mod tests {
         rt.pointer_up(x, y);
         rt.frame(0.0);
         assert_ne!(rt.state.dark, before);
+    }
+
+    #[test]
+    fn provider_settings_are_locked_until_edit() {
+        let mut rt = runtime();
+        rt.state.section = Section::Opencode;
+        rt.state.models.mode = EditorMode::Form;
+        let mut provider = ProviderForm::blank();
+        provider.editing = false;
+        rt.state.models.providers = vec![provider];
+        rt.state.models.selected = 0;
+        rt.frame(0.0);
+
+        assert!(!rt.state.models.providers[0].editing);
+        rt.click_by_role("button", "Редактировать");
+        assert!(rt.state.models.providers[0].editing);
+        rt.click_by_role("button", "Готово");
+        assert!(!rt.state.models.providers[0].editing);
+    }
+
+    #[test]
+    fn save_button_is_enabled_only_with_changes() {
+        let mut rt = runtime();
+        rt.state.section = Section::Opencode;
+        rt.state.models.mode = EditorMode::Form;
+        rt.state.models.dirty = false;
+        rt.state.proxy.dirty = false;
+        rt.state.env.dirty = false;
+        rt.frame(0.0);
+        let save = rt.find_by_role("button", "Сохранить").expect("save button");
+        assert!(save.disabled, "кнопка «Сохранить» выключена без изменений");
+
+        // Нажатие «Добавить провайдера» — это уже несохранённое изменение.
+        rt.click_by_role("button", "Добавить провайдера");
+        assert!(rt.state.models.dirty);
+        let save = rt.find_by_role("button", "Сохранить").expect("save button");
+        assert!(!save.disabled, "кнопка «Сохранить» включается при правках");
     }
 }

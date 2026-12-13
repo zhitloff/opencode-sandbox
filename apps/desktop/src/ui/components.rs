@@ -61,7 +61,7 @@ pub fn button<S: 'static>(
     t: Theme,
     on_press: impl Fn(&mut S) + 'static,
 ) -> El {
-    let element = button_element(label, kind, enabled, t);
+    let element = button_element(label, kind, enabled, t).disabled(!enabled);
     if enabled {
         element.on_press(on_press)
     } else {
@@ -76,7 +76,7 @@ pub fn button_tx<S: 'static>(
     t: Theme,
     on_press: impl Fn(&mut S, &mut rune::Tx) + 'static,
 ) -> El {
-    let element = button_element(label, kind, enabled, t);
+    let element = button_element(label, kind, enabled, t).disabled(!enabled);
     if enabled {
         element.on_press(on_press)
     } else {
@@ -151,6 +151,28 @@ pub fn field<S: 'static>(
                 .color(t.text)
                 .caret_color(accent())
                 .on_edit(on_edit),
+        )
+}
+
+/// Поле только для просмотра: значение видно и его можно выделить, но изменить —
+/// лишь после перехода в режим редактирования.
+pub fn readonly_field(t: Theme, label: &str, edit: &TextEdit) -> El {
+    col()
+        .w_full()
+        .gap(5.0)
+        .child(text(label.to_string()).font(TINY).color(t.text_secondary))
+        .child(
+            text_input(edit, BODY)
+                .single_line()
+                .h(FIELD_HEIGHT)
+                .py(field_padding_y())
+                .px(10.0)
+                .radius(7.0)
+                .fill(t.control_track)
+                .border(1.0, t.card_border)
+                .border_layout()
+                .color(t.text)
+                .read_only(true),
         )
 }
 
