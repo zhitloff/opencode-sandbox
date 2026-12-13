@@ -131,6 +131,22 @@ pub trait PageDirty {
     fn mark_page_dirty(&mut self);
 }
 
+/// Рамка однострочного ввода — общая для полей с подписью и ячеек таблицы.
+fn input_frame(t: Theme, label: &str, edit: &TextEdit) -> El {
+    text_input(edit, BODY)
+        .single_line()
+        .label(label.to_string())
+        .h(FIELD_HEIGHT)
+        // Однострочный ввод рисует текст от верхнего края, поэтому
+        // вертикальный отступ делаем симметричным и текст встаёт по центру.
+        .py(field_padding_y())
+        .px(10.0)
+        .radius(7.0)
+        .border(1.0, t.card_border)
+        .border_layout()
+        .color(t.text)
+}
+
 pub fn field<S: PageDirty + 'static>(
     t: Theme,
     label: &str,
@@ -143,20 +159,9 @@ pub fn field<S: PageDirty + 'static>(
         .gap(5.0)
         .child(text(label.to_string()).font(TINY).color(t.text_secondary))
         .child(
-            text_input(edit, BODY)
-                .single_line()
-                .label(label.to_string())
+            input_frame(t, label, edit)
                 .placeholder(placeholder.to_string(), t.text_secondary.alpha(0.55))
-                .h(FIELD_HEIGHT)
-                // Однострочный ввод рисует текст от верхнего края, поэтому
-                // вертикальный отступ делаем симметричным и текст встаёт по центру.
-                .py(field_padding_y())
-                .px(10.0)
-                .radius(7.0)
                 .fill(t.bg)
-                .border(1.0, t.card_border)
-                .border_layout()
-                .color(t.text)
                 .caret_color(accent())
                 .on_edit(on_edit)
                 .on_input_change(|s: &mut S, _tx| s.mark_page_dirty()),
@@ -171,19 +176,39 @@ pub fn readonly_field(t: Theme, label: &str, edit: &TextEdit) -> El {
         .gap(5.0)
         .child(text(label.to_string()).font(TINY).color(t.text_secondary))
         .child(
-            text_input(edit, BODY)
-                .single_line()
-                .label(label.to_string())
-                .h(FIELD_HEIGHT)
-                .py(field_padding_y())
-                .px(10.0)
-                .radius(7.0)
+            input_frame(t, label, edit)
                 .fill(t.control_track)
-                .border(1.0, t.card_border)
-                .border_layout()
-                .color(t.text)
                 .read_only(true),
         )
+}
+
+/// Ячейка таблицы: то же поле, но без подписи — названия колонок стоят в шапке.
+pub fn table_cell<S: PageDirty + 'static>(
+    t: Theme,
+    label: &str,
+    edit: &TextEdit,
+    placeholder: &str,
+    editable: bool,
+    on_edit: impl for<'a> Fn(&'a mut S) -> &'a mut TextEdit + 'static,
+) -> El {
+    let cell = input_frame(t, label, edit);
+    if editable {
+        cell.placeholder(placeholder.to_string(), t.text_secondary.alpha(0.55))
+            .fill(t.bg)
+            .caret_color(accent())
+            .on_edit(on_edit)
+            .on_input_change(|s: &mut S, _tx| s.mark_page_dirty())
+    } else {
+        cell.fill(t.control_track).read_only(true)
+    }
+}
+
+/// Подпись колонки в шапке таблицы.
+pub fn table_head(t: Theme, label: &str) -> El {
+    text(label.to_string())
+        .font(TINY)
+        .color(t.text_secondary)
+        .px(10.0)
 }
 
 pub fn text_area<S: PageDirty + 'static>(

@@ -368,9 +368,7 @@ fn provider_detail(t: Theme, provider: &ProviderForm, index: usize) -> El {
                 .padding(10.0),
         );
     } else {
-        for (model_index, model) in provider.models.iter().enumerate() {
-            detail = detail.child(model_row(t, model, index, model_index, editing));
-        }
+        detail = detail.child(model_table(t, provider, index, editing));
     }
     detail
 }
@@ -391,71 +389,96 @@ fn form_field(
     }
 }
 
-fn model_row(
+fn model_table(t: Theme, provider: &ProviderForm, provider_index: usize, editing: bool) -> El {
+    let mut table = col()
+        .w_full()
+        .gap(0.0)
+        .radius(10.0)
+        .border(1.0, t.card_border)
+        .border_layout()
+        .child(
+            row()
+                .w_full()
+                .gap(10.0)
+                .padding(10.0)
+                .child(col().grow(1.3).min_w(0.0).child(table_head(t, "ID модели")))
+                .child(col().grow(1.0).min_w(0.0).child(table_head(t, "Имя")))
+                .child(col().grow(1.0).min_w(0.0).child(table_head(t, "modelID")))
+                .child(col().w(84.0).child(table_head(t, "Действия"))),
+        )
+        .child(divider(t));
+    for (model_index, model) in provider.models.iter().enumerate() {
+        if model_index > 0 {
+            table = table.child(divider(t));
+        }
+        table = table.child(model_table_row(
+            t,
+            model,
+            provider_index,
+            model_index,
+            editing,
+        ));
+    }
+    table
+}
+
+/// Строка таблицы: три поля модели в ряд и удаление справа.
+fn model_table_row(
     t: Theme,
     model: &ModelForm,
     provider_index: usize,
     model_index: usize,
     editing: bool,
 ) -> El {
-    flat_card(t)
-        .child(
-            row()
-                .w_full()
-                .justify_between()
-                .center_y()
-                .child(
-                    text(format!("Модель {}", model_index + 1))
-                        .font(TINY)
-                        .color(t.text_secondary),
-                )
-                .child(button(
-                    "Удалить",
-                    ButtonKind::Ghost,
-                    editing,
-                    t,
-                    move |s: &mut State| {
-                        if let Some(provider) = s.models.providers.get_mut(provider_index) {
-                            if model_index < provider.models.len() {
-                                provider.models.remove(model_index);
-                            }
-                        }
-                        s.models.dirty = true;
-                    },
-                )),
-        )
-        .child(two_fields(
-            form_field(
-                t,
-                "ID модели",
-                &model.id,
-                "qwen3.6-35b",
-                editing,
-                rune::edit_access(move |s: &mut State| {
-                    &mut s.models.providers[provider_index].models[model_index].id
-                }),
-            ),
-            form_field(
-                t,
-                "Имя",
-                &model.name,
-                "Qwen 3.6 35B",
-                editing,
-                rune::edit_access(move |s: &mut State| {
-                    &mut s.models.providers[provider_index].models[model_index].name
-                }),
-            ),
-        ))
-        .child(form_field(
+    row()
+        .w_full()
+        .gap(10.0)
+        .padding(10.0)
+        .hover_fill(t.hover)
+        .child(col().grow(1.3).min_w(0.0).child(table_cell(
             t,
-            "modelID (необязательно)",
+            "ID модели",
+            &model.id,
+            "qwen3.6-35b",
+            editing,
+            rune::edit_access(move |s: &mut State| {
+                &mut s.models.providers[provider_index].models[model_index].id
+            }),
+        )))
+        .child(col().grow(1.0).min_w(0.0).child(table_cell(
+            t,
+            "Имя",
+            &model.name,
+            "Qwen 3.6 35B",
+            editing,
+            rune::edit_access(move |s: &mut State| {
+                &mut s.models.providers[provider_index].models[model_index].name
+            }),
+        )))
+        .child(col().grow(1.0).min_w(0.0).child(table_cell(
+            t,
+            "modelID",
             &model.model_id,
             "имя модели на сервере",
             editing,
             rune::edit_access(move |s: &mut State| {
                 &mut s.models.providers[provider_index].models[model_index].model_id
             }),
-        ))
+        )))
+        .child(col().w(84.0).center_y().child(button(
+            "Удалить",
+            ButtonKind::Ghost,
+            editing,
+            t,
+            move |s: &mut State| {
+                if let Some(provider) = s.models.providers.get_mut(provider_index) {
+                    if model_index < provider.models.len() {
+                        provider.models.remove(model_index);
+                    }
+                }
+                s.models.dirty = true;
+            },
+        )))
 }
 
 fn permissions(s: &State, t: Theme) -> El {
