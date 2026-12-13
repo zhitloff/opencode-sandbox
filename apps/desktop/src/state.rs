@@ -331,6 +331,17 @@ impl State {
 
         self.docker.busy = Some(action.label().to_string());
         self.docker.result = None;
+        // Пароль opencode печатается в логах при старте: после перезапуска
+        // старый пароль может быть уже недействителен.
+        if matches!(
+            action,
+            DockerAction::Up
+                | DockerAction::Down
+                | DockerAction::RestartAll
+                | DockerAction::RestartOpencode
+        ) {
+            self.docker.password = None;
+        }
         let label = action.label();
         rune::task::spawn("ocbox docker action", move || {
             let service = DockerService::new(layout.clone());
@@ -345,8 +356,11 @@ impl State {
                 DockerAction::Build => service.build(),
                 DockerAction::Logs => service.logs_both(300),
                 DockerAction::Password => service.logs_both(500),
+                DockerAction::CopyPassword => service.logs_both(500),
             };
-            let password = if matches!(action, DockerAction::Password) {
+            let copy_password = matches!(action, DockerAction::CopyPassword);
+            let password = if matches!(action, DockerAction::Password | DockerAction::CopyPassword)
+            {
                 ocbox_core::LogParser::find_password(&result.output)
             } else {
                 None
@@ -364,13 +378,15 @@ impl State {
                     state.docker.logs = logs;
                     state.docker.logs_visible = true;
                 }
+                let found = password.is_some();
                 if let Some(password) = password {
-                    state.docker.password = Some(password);
+                    state.docker.password = Some(password.clone());
+                    if copy_password {
+                        tx.copy(password);
+                    }
                 }
-                let ok = result.ok();
-                let text = if ok {
-                    format!("{label}: готово")
-                } else {
+                let command_ok = result.ok();
+                let failure = || {
                     let tail = result.output.trim();
                     if tail.is_empty() {
                         format!("{label}: код {}", result.exit_code)
@@ -378,6 +394,16 @@ impl State {
                         format!("{label}: {}", tail.lines().last().unwrap_or(tail))
                     }
                 };
+                let text = if copy_password && found {
+                    "Пароль UI скопирован в буфер обмена".to_string()
+                } else if copy_password && command_ok {
+                    "В логах opencode пароль не найден".to_string()
+                } else if command_ok {
+                    format!("{label}: готово")
+                } else {
+                    failure()
+                };
+                let ok = if copy_password { found } else { command_ok };
                 state.docker.result = Some((text.clone(), ok));
                 state.set_toast(text, ok);
                 tx.instant();
@@ -476,6 +502,7 @@ pub enum DockerAction {
     Build,
     Logs,
     Password,
+    CopyPassword,
 }
 
 impl DockerAction {
@@ -491,6 +518,7 @@ impl DockerAction {
             DockerAction::Build => "Сборка образа",
             DockerAction::Logs => "Чтение логов",
             DockerAction::Password => "Поиск пароля",
+            DockerAction::CopyPassword => "Копирование пароля",
         }
     }
 }

@@ -145,6 +145,32 @@ mod tests {
     }
 
     #[test]
+    fn overview_copies_known_password_to_clipboard() {
+        let mut rt = runtime();
+        demo_containers(&mut rt.state);
+        rt.state.section = Section::Overview;
+        rt.state.docker.password = Some("secret-pass".into());
+        let clipboard = rune::clipboard::memory();
+        rt.use_clipboard(&clipboard);
+        rt.frame(0.0);
+
+        rt.click_by_role("button", "Скопировать пароль");
+        rt.frame(0.0);
+
+        assert_eq!(
+            clipboard.text().as_deref().map(String::as_str),
+            Some("secret-pass")
+        );
+        assert!(
+            rt.state
+                .toast
+                .as_ref()
+                .is_some_and(|toast| toast.text.contains("скопирован")),
+            "пользователь получает подтверждение"
+        );
+    }
+
+    #[test]
     fn opencode_tabs_switch_content() {
         let mut rt = runtime();
         rt.state.section = Section::Opencode;
