@@ -289,4 +289,51 @@ mod tests {
             "удаление вступает в силу после «Сохранить»"
         );
     }
+
+    #[test]
+    fn cancel_button_asks_before_discarding_changes() {
+        let mut rt = runtime();
+        rt.state.section = Section::Opencode;
+        rt.state.models.mode = EditorMode::Form;
+        rt.state.models.dirty = true;
+        rt.state.proxy.dirty = false;
+        rt.state.env.dirty = false;
+        rt.frame(0.0);
+
+        let cancel = rt
+            .find_by_role("button", "Отменить")
+            .expect("отмена правок");
+        assert!(!cancel.disabled, "кнопка доступна, пока есть правки");
+        rt.click_by_role("button", "Отменить");
+        rt.frame(0.0);
+        assert!(rt.state.pending_discard);
+        assert!(
+            rt.state.models.dirty,
+            "до подтверждения правки остаются на месте"
+        );
+
+        rt.click_by_role("button", "Вернуться");
+        rt.frame(0.0);
+        assert!(!rt.state.pending_discard);
+        assert!(rt.state.models.dirty);
+    }
+
+    #[test]
+    fn confirming_cancel_discards_unsaved_edits() {
+        let mut rt = runtime();
+        rt.state.section = Section::Opencode;
+        rt.state.models.mode = EditorMode::Form;
+        rt.state.models.dirty = true;
+        rt.state.proxy.dirty = false;
+        rt.state.env.dirty = false;
+        rt.frame(0.0);
+
+        rt.click_by_role("button", "Отменить");
+        rt.frame(0.0);
+        rt.click_by_role_in("discard-dialog", "button", "Отменить изменения");
+        rt.frame(0.0);
+
+        assert!(!rt.state.models.dirty);
+        assert!(!rt.state.pending_discard);
+    }
 }

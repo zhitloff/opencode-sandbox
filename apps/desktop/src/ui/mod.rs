@@ -49,11 +49,60 @@ pub fn view(s: &State, _cx: &mut Cx<State>) -> El {
                 .child(status_bar(s, t)),
         );
     let mut root = col().w_full().h_full().fill(t.bg).child(page);
-    // Подтверждения удаления рисуются поверх всей страницы, а не внутри неё.
+    // Подтверждения рисуются поверх всей страницы, а не внутри неё.
     if let Some(dialog) = models::delete_dialog(s, t) {
         root = root.child(dialog);
     }
+    if let Some(dialog) = discard_dialog(s, t) {
+        root = root.child(dialog);
+    }
     root
+}
+
+/// Окно подтверждения: отменить правки, ещё не записанные на диск.
+fn discard_dialog(s: &State, t: Theme) -> Option<El> {
+    let documents = s.dirty_documents();
+    if !s.pending_discard || documents.is_empty() {
+        return None;
+    }
+    let message = format!(
+        "Правки в {} не сохранены. Если отменить, файлы будут перечитаны с диска, а изменения пропадут.",
+        join_documents(&documents)
+    );
+    Some(dialog(
+        t,
+        "discard-dialog",
+        "Отменить изменения?",
+        &message,
+        [
+            button(
+                "Вернуться",
+                ButtonKind::Secondary,
+                true,
+                t,
+                |s: &mut State| {
+                    s.pending_discard = false;
+                },
+            ),
+            button(
+                "Отменить изменения",
+                ButtonKind::Danger,
+                true,
+                t,
+                |s: &mut State| s.discard_changes(),
+            ),
+        ],
+        |s: &mut State| s.pending_discard = false,
+    ))
+}
+
+/// Перечисление файлов по-русски: «a», «a и b», «a, b и c».
+fn join_documents(documents: &[&str]) -> String {
+    match documents {
+        [] => String::new(),
+        [only] => only.to_string(),
+        [head @ .., last] => format!("{} и {last}", head.join(", ")),
+    }
 }
 
 fn page(s: &State, t: Theme) -> El {
@@ -299,6 +348,15 @@ fn header(s: &State, t: Theme) -> El {
                     row()
                         .gap(8.0)
                         .center_y()
+                        .child(button(
+                            "Отменить",
+                            ButtonKind::Ghost,
+                            dirty,
+                            t,
+                            |s: &mut State| {
+                                s.pending_discard = true;
+                            },
+                        ))
                         .child(button(
                             "Перечитать",
                             ButtonKind::Ghost,

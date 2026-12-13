@@ -99,6 +99,8 @@ pub struct State {
     pub env: EnvPage,
     pub docker: DockerPage,
     pub toast: Option<Toast>,
+    /// Отмена несохранённых правок ждёт подтверждения в модальном окне.
+    pub pending_discard: bool,
 }
 
 impl Default for State {
@@ -120,6 +122,7 @@ impl State {
             env: EnvPage::default(),
             docker: DockerPage::default(),
             toast: None,
+            pending_discard: false,
         };
         state.load_all(true);
         state
@@ -181,8 +184,24 @@ impl State {
 
     /// Drops unsaved edits and reads the files again.
     pub fn discard_changes(&mut self) {
+        self.pending_discard = false;
         self.reload_from_disk();
         self.set_toast("Несохранённые изменения отменены", true);
+    }
+
+    /// Файлы, в которых есть несохранённые правки, — для окна «Отменить изменения?».
+    pub fn dirty_documents(&self) -> Vec<&'static str> {
+        let mut documents = Vec::new();
+        if self.models.dirty {
+            documents.push("opencode.json");
+        }
+        if self.proxy.dirty {
+            documents.push("nginx-proxy.conf");
+        }
+        if self.env.dirty {
+            documents.push(".env");
+        }
+        documents
     }
 
     fn reload_from_disk(&mut self) {
