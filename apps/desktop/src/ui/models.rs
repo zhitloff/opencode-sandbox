@@ -330,7 +330,7 @@ fn provider_detail(t: Theme, provider: &ProviderForm, index: usize) -> El {
             editing,
             rune::edit_access(move |s: &mut State| &mut s.models.providers[index].base_url),
         ))
-        .child(endpoint_row(t, provider, index))
+        .child(endpoint_row(t, provider, index, editing))
         .child(
             text("Запрос уходит из контейнера opencode: адреса вида proxy:8001 доступны только внутри docker-сети.".to_string())
                 .font(TINY)
@@ -380,20 +380,22 @@ fn provider_detail(t: Theme, provider: &ProviderForm, index: usize) -> El {
 
 /// Строка запроса списка моделей: endpoint и кнопка «Получить список».
 ///
-/// Endpoint — не часть opencode.json, а настройка запроса, поэтому поле
-/// доступно всегда и не помечает страницу как изменённую.
-fn endpoint_row(t: Theme, provider: &ProviderForm, index: usize) -> El {
+/// Endpoint — настройка запроса, а не часть opencode.json, поэтому он не
+/// помечает страницу как изменённую, но правится только в режиме
+/// редактирования — как Base URL.
+fn endpoint_row(t: Theme, provider: &ProviderForm, index: usize, editing: bool) -> El {
     let loading = matches!(provider.remote, RemoteModels::Loading);
     let can_fetch = !loading && !provider.base_url.text.trim().is_empty();
     row()
         .w_full()
         .gap(10.0)
         .items_end()
-        .child(col().grow(1.0).min_w(0.0).child(probe_field(
+        .child(col().grow(1.0).min_w(0.0).child(form_field(
             t,
             "Models endpoint",
             &provider.endpoint,
             ocbox_core::DEFAULT_ENDPOINT,
+            editing,
             rune::edit_access(move |s: &mut State| &mut s.models.providers[index].endpoint),
         )))
         .child(button(

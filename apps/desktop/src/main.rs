@@ -291,6 +291,34 @@ mod tests {
     }
 
     #[test]
+    fn models_endpoint_is_locked_until_edit() {
+        let mut rt = runtime();
+        rt.state.section = Section::Opencode;
+        rt.state.models.mode = EditorMode::Form;
+        let mut provider = ProviderForm::blank();
+        provider.editing = false;
+        rt.state.models.providers = vec![provider];
+        rt.state.models.selected = 0;
+        rt.frame(0.0);
+
+        assert!(
+            rt.try_focus_by_role("textbox", "Models endpoint").is_err(),
+            "до «Редактировать» поле endpoint закрыто"
+        );
+
+        rt.click_by_role("button", "Редактировать");
+        rt.frame(0.0);
+        rt.try_focus_by_role("textbox", "Models endpoint")
+            .expect("поле endpoint");
+        rt.paste("custom");
+        rt.frame(0.0);
+        assert_ne!(
+            rt.state.models.providers[0].endpoint.text, "/models",
+            "после «Редактировать» поле открыто"
+        );
+    }
+
+    #[test]
     fn provider_can_fetch_and_add_server_models() {
         let mut rt = runtime();
         rt.state.section = Section::Opencode;
