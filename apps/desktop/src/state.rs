@@ -31,7 +31,7 @@ impl Section {
         match self {
             Section::Overview => "Обзор",
             Section::Docker => "Docker",
-            Section::Opencode => "OpenCode",
+            Section::Opencode => "Провайдеры",
             Section::Proxy => "Прокси (nginx)",
             Section::Env => ".env",
         }
@@ -41,7 +41,7 @@ impl Section {
         match self {
             Section::Overview => "O",
             Section::Docker => "D",
-            Section::Opencode => "OC",
+            Section::Opencode => "П",
             Section::Proxy => "P",
             Section::Env => "E",
         }
@@ -61,7 +61,7 @@ impl Section {
         match self {
             Section::Overview => "Добро пожаловать",
             Section::Docker => "Окружение Docker",
-            Section::Opencode => "OpenCode",
+            Section::Opencode => "Провайдеры",
             Section::Proxy => "nginx и маршруты",
             Section::Env => "Переменные окружения",
         }

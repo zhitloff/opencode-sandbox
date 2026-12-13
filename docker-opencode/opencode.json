@@ -31,13 +31,9 @@
         "baseURL": "http://proxy:8001/v1"
       },
       "models": {
-        "Nemotron-3.5-Bolt-E2B-Q4_K_M.gguf": {
-          "modelID": "Nemotron-3.5-Bolt-E2B-Q4_K_M.gguf",
-          "name": "Nemotron-3.5-Bolt-E2B-Q4_K_M.gguf"
-        },
-        "Qwen3.6-35B-A3B-Q4_K_M.gguf": {
-          "modelID": "Qwen3.6-35B-A3B-Q4_K_M.gguf",
-          "name": "Qwen3.6-35B-A3B-Q4_K_M.gguf"
+        "Qwen3.5-4B-3D-Coder-Q4_K_M.gguf": {
+          "name": "Qwen3.5-4B-3D-Coder-Q4_K_M.gguf",
+          "modelID": "Qwen3.5-4B-3D-Coder-Q4_K_M.gguf"
         }
       }
     }
