@@ -53,7 +53,7 @@ fn page(s: &State, t: Theme) -> El {
     match s.section {
         Section::Overview => overview::view(s, t),
         Section::Docker => docker::view(s, t),
-        Section::Models => models::view(s, t),
+        Section::Opencode => models::view(s, t),
         Section::Proxy => proxy::view(s, t),
         Section::Env => env::view(s, t),
     }

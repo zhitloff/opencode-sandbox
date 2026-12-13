@@ -13,7 +13,7 @@ use rune::{AppHandle, TextEdit};
 pub enum Section {
     Overview,
     Docker,
-    Models,
+    Opencode,
     Proxy,
     Env,
 }
@@ -22,7 +22,7 @@ impl Section {
     pub const ALL: [Section; 5] = [
         Section::Overview,
         Section::Docker,
-        Section::Models,
+        Section::Opencode,
         Section::Proxy,
         Section::Env,
     ];
@@ -31,7 +31,7 @@ impl Section {
         match self {
             Section::Overview => "Обзор",
             Section::Docker => "Docker",
-            Section::Models => "Модели",
+            Section::Opencode => "OpenCode",
             Section::Proxy => "Прокси (nginx)",
             Section::Env => ".env",
         }
@@ -41,7 +41,7 @@ impl Section {
         match self {
             Section::Overview => "O",
             Section::Docker => "D",
-            Section::Models => "M",
+            Section::Opencode => "OC",
             Section::Proxy => "P",
             Section::Env => "E",
         }
@@ -51,7 +51,7 @@ impl Section {
         match self {
             Section::Overview => "Состояние окружения",
             Section::Docker => "Контейнеры и логи",
-            Section::Models => "Провайдеры и доступ",
+            Section::Opencode => "Модели и доступ",
             Section::Proxy => "Маршруты и порты",
             Section::Env => "Пути и переменные",
         }
@@ -61,7 +61,7 @@ impl Section {
         match self {
             Section::Overview => "Добро пожаловать",
             Section::Docker => "Окружение Docker",
-            Section::Models => "Провайдеры моделей",
+            Section::Opencode => "OpenCode",
             Section::Proxy => "nginx и маршруты",
             Section::Env => "Переменные окружения",
         }
@@ -75,7 +75,7 @@ impl Section {
             Section::Docker => {
                 "Запускайте, останавливайте и проверяйте изолированное окружение opencode."
             }
-            Section::Models => "Настройте LM Studio, локальные серверы и правила доступа агента.",
+            Section::Opencode => "Провайдеры, модели и правила доступа агента в одном месте.",
             Section::Proxy => "Порты на хосте, адреса upstream и заголовки, которые видит сервер.",
             Section::Env => "Куда монтируется проект и где opencode хранит конфигурацию и базу.",
         }
@@ -131,7 +131,7 @@ impl State {
 
     pub fn section_dirty(&self, section: Section) -> bool {
         match section {
-            Section::Models => self.models.dirty,
+            Section::Opencode => self.models.dirty,
             Section::Proxy => self.proxy.dirty,
             Section::Env => self.env.dirty,
             _ => false,
@@ -421,9 +421,18 @@ pub enum EditorMode {
     Raw,
 }
 
+/// Вкладки страницы OpenCode: модели провайдеров и правила доступа агента.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OpencodeTab {
+    #[default]
+    Models,
+    Permissions,
+}
+
 #[derive(Default)]
 pub struct ModelsPage {
     pub layout: Option<ProjectLayout>,
+    pub tab: OpencodeTab,
     pub mode: EditorMode,
     pub doc: Option<OpencodeDocument>,
     pub providers: Vec<ProviderForm>,

@@ -8,7 +8,7 @@ mod ui;
 
 use ocbox_core::ContainerStatus;
 use rune::{App, AppSpec, Cx, El};
-use state::{Section, State};
+use state::{OpencodeTab, Section, State};
 
 fn view(s: &State, cx: &mut Cx<State>) -> El {
     ui::view(s, cx)
@@ -60,7 +60,7 @@ fn main() {
                 s.docker.logs = demo_logs();
                 s.docker.logs_visible = true;
             }),
-            ("models", |s| s.section = Section::Models),
+            ("models", |s| s.section = Section::Opencode),
             ("proxy", |s| s.section = Section::Proxy),
             ("env", |s| s.section = Section::Env),
             ("light", |s| {
@@ -68,8 +68,12 @@ fn main() {
                 s.dark = false;
             }),
             ("raw", |s| {
-                s.section = Section::Models;
+                s.section = Section::Opencode;
                 s.models.to_raw();
+            }),
+            ("rules", |s| {
+                s.section = Section::Opencode;
+                s.models.tab = OpencodeTab::Permissions;
             }),
             ("password", |s| {
                 demo_containers(s);
@@ -135,6 +139,18 @@ mod tests {
         rt.pointer_up(x, y);
         rt.frame(0.0);
         assert_eq!(rt.state.section, Section::Docker);
+    }
+
+    #[test]
+    fn opencode_tabs_switch_content() {
+        let mut rt = runtime();
+        rt.state.section = Section::Opencode;
+        rt.frame(0.0);
+        let (x, y) = rt.find("tab-rules").expect("permissions tab");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.0);
+        assert_eq!(rt.state.models.tab, OpencodeTab::Permissions);
     }
 
     #[test]

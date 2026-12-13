@@ -1,13 +1,13 @@
-//! Models page: providers, their models and permission rules.
+//! OpenCode page: providers with their models and the agent's permission rules.
 
 use rune::tok::Theme;
 use rune::{El, col, row, text};
 
-use crate::state::{EditorMode, ModelForm, PermissionForm, ProviderForm, State};
+use crate::state::{EditorMode, ModelForm, OpencodeTab, PermissionForm, ProviderForm, State};
 use crate::ui::components::*;
 
 pub fn view(s: &State, t: Theme) -> El {
-    let mut page = col().w_full().gap(16.0).padding(24.0).child(top_bar(s, t));
+    let mut page = col().w_full().gap(16.0).padding(24.0).child(tabs(s, t));
 
     if let Some(error) = &s.models.load_error {
         page = page.child(error_row(
@@ -19,19 +19,53 @@ pub fn view(s: &State, t: Theme) -> El {
         page = page.child(error_row(t, error));
     }
 
-    match s.models.mode {
-        EditorMode::Raw => {
-            page = page.child(raw_card(s, t));
+    match s.models.tab {
+        OpencodeTab::Models => {
+            page = page.child(models_top_bar(s, t));
+            match s.models.mode {
+                EditorMode::Raw => {
+                    page = page.child(raw_card(s, t));
+                }
+                EditorMode::Form => {
+                    page = page.child(editor(s, t));
+                }
+            }
         }
-        EditorMode::Form => {
-            page = page.child(editor(s, t));
+        OpencodeTab::Permissions => {
             page = page.child(permissions(s, t));
         }
     }
     page
 }
 
-fn top_bar(s: &State, t: Theme) -> El {
+fn tabs(s: &State, t: Theme) -> El {
+    page_tabs(
+        t,
+        [
+            page_tab(
+                t,
+                "tab-models",
+                "Модели",
+                s.models.tab == OpencodeTab::Models,
+                |s: &mut State| {
+                    s.models.tab = OpencodeTab::Models;
+                },
+            ),
+            page_tab(
+                t,
+                "tab-rules",
+                "Правила доступа",
+                s.models.tab == OpencodeTab::Permissions,
+                |s: &mut State| {
+                    s.models.tab = OpencodeTab::Permissions;
+                },
+            ),
+        ],
+    )
+}
+
+/// Заголовок вкладки моделей и её действия: форма/JSON и новый провайдер.
+fn models_top_bar(s: &State, t: Theme) -> El {
     let mode = segmented(
         t,
         [
@@ -77,14 +111,18 @@ fn top_bar(s: &State, t: Theme) -> El {
         .justify_between()
         .center_y()
         .gap(16.0)
-        .child(
-            text(match s.models.mode {
-                EditorMode::Form => "Провайдеры и модели",
-                EditorMode::Raw => "opencode.json целиком",
-            })
-            .font(H2)
-            .color(t.text),
-        )
+        .child(match s.models.mode {
+            EditorMode::Form => card_title(
+                t,
+                "Провайдеры и модели",
+                "Ключ, адрес OpenAI-совместимого API и список моделей каждого сервера.",
+            ),
+            EditorMode::Raw => card_title(
+                t,
+                "opencode.json целиком",
+                "Полный файл — на случай, когда формы не хватает.",
+            ),
+        })
         .child(right)
 }
 

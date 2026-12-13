@@ -315,6 +315,45 @@ pub fn segmented(t: Theme, children: impl IntoIterator<Item = El>) -> El {
         .children(children)
 }
 
+/// Таб страницы: подпись с акцентной чертой под ней. Подчёркивание есть только у
+/// активного таба, а линия под всей полосой отделяет её от содержимого.
+pub fn page_tab<S: 'static>(
+    t: Theme,
+    key: &str,
+    label: &str,
+    active: bool,
+    on_press: impl Fn(&mut S) + 'static,
+) -> El {
+    col()
+        .w_fit()
+        .gap(5.0)
+        .focusable(true)
+        .role("tab")
+        .key(key.to_string())
+        .label(label.to_string())
+        .checked(active)
+        .on_press(on_press)
+        .child(
+            text(label.to_string())
+                .font(H2)
+                .color(if active { t.text } else { t.text_secondary })
+                .px(2.0),
+        )
+        .child(el().w_full().h(2.0).radius(1.0).fill(if active {
+            accent()
+        } else {
+            Color::TRANSPARENT
+        }))
+}
+
+pub fn page_tabs(t: Theme, children: impl IntoIterator<Item = El>) -> El {
+    col()
+        .w_full()
+        .gap(0.0)
+        .child(row().w_full().gap(18.0).items_end().children(children))
+        .child(divider(t))
+}
+
 pub fn warning_row(t: Theme, message: &str) -> El {
     row()
         .w_full()

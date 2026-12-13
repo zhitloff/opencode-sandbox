@@ -17,8 +17,9 @@ opencode работает в Docker с изолированной сетью, а
   проверка перед запуском в одном месте.
 - **Docker** — понятные карточки сервисов, безопасные действия, проверки
   `compose`/`nginx -t`, логи и пароль UI в один клик.
-- **Модели** — провайдеры слева, настройки справа; модели и правила доступа
-  редактируются в карточках, JSON-режим остаётся для сложных случаев.
+- **OpenCode** — два таба: «Модели» с провайдерами слева и настройками справа,
+  «Правила доступа» с тем, что агенту разрешено читать; JSON-режим остаётся для
+  сложных случаев.
 - **Прокси** — серверы и location с человеческими подписями и переключателями
   HTTP/1.1 и буферизации; `nginx.conf` доступен целиком.
 - **.env** — отдельная карточка рабочего каталога с проверкой существования и
@@ -38,7 +39,7 @@ opencode-sandbox/
 │   └── src/
 │       ├── main.rs         # AppSpec, сцены для headless-снимков
 │       ├── state.rs        # состояние, загрузка/сохранение, фоновые задачи
-│       └── ui/             # оболочка и страницы (обзор, docker, модели, прокси, .env)
+│       └── ui/             # оболочка и страницы (обзор, docker, opencode, прокси, .env)
 ├── crates/ocbox-core/      # ядро без UI
 │   └── src/
 │       ├── config.rs       # ProjectLayout, FileIo, встроенные шаблоны
@@ -91,14 +92,15 @@ Debug-сборка Rune умеет рендерить сцены в PNG без �
 cargo run -p opencode-sandbox -- --snap /tmp/overview.png --scene overview --settle
 cargo run -p opencode-sandbox -- --snap /tmp/docker.png   --scene docker   --settle
 cargo run -p opencode-sandbox -- --snap /tmp/models.png   --scene models   --settle
+cargo run -p opencode-sandbox -- --snap /tmp/rules.png    --scene rules    --settle
 cargo run -p opencode-sandbox -- --snap /tmp/proxy.png    --scene proxy    --settle
 cargo run -p opencode-sandbox -- --snap /tmp/env.png      --scene env      --settle
 cargo run -p opencode-sandbox -- --snap /tmp/light.png    --scene light    --settle
 cargo run -p opencode-sandbox -- --snap /tmp/raw.png      --scene raw      --settle
 ```
 
-Сцены: `overview`, `docker`, `models`, `proxy`, `env`, `light`, `raw`, `password`,
-`offline`.
+Сцены: `overview`, `docker`, `models`, `rules`, `proxy`, `env`, `light`, `raw`,
+`password`, `offline`.
 
 ## Как это работает
 
