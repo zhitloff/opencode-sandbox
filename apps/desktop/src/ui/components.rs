@@ -12,6 +12,15 @@ pub const TINY: TextStyle = TextStyle::new(11.0, 500.0);
 pub const MONO: TextStyle = TextStyle::new(12.0, 400.0).mono();
 pub const MONO_SMALL: TextStyle = TextStyle::new(11.0, 400.0).mono();
 
+/// Высота однострочного поля ввода и его рамки — общие для всех форм.
+const FIELD_HEIGHT: f32 = 36.0;
+const FIELD_BORDER: f32 = 1.0;
+
+/// Внутренний отступ по вертикали, при котором строка встаёт по центру поля.
+fn field_padding_y() -> f32 {
+    ((FIELD_HEIGHT - 2.0 * FIELD_BORDER - BODY.line_px()) / 2.0).max(0.0)
+}
+
 pub fn accent() -> Color {
     hex("#3B5CF6")
 }
@@ -130,7 +139,10 @@ pub fn field<S: 'static>(
             text_input(edit, BODY)
                 .single_line()
                 .placeholder(placeholder.to_string(), t.text_secondary.alpha(0.55))
-                .min_h(36.0)
+                .h(FIELD_HEIGHT)
+                // Однострочный ввод рисует текст от верхнего края, поэтому
+                // вертикальный отступ делаем симметричным и текст встаёт по центру.
+                .py(field_padding_y())
                 .px(10.0)
                 .radius(7.0)
                 .fill(t.bg)
