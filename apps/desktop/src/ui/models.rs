@@ -666,7 +666,7 @@ pub fn delete_dialog(s: &State, t: Theme) -> Option<El> {
 }
 
 fn permissions(s: &State, t: Theme) -> El {
-    let mut rules = card(t).child(
+    let rules = card(t).child(
         row()
             .w_full()
             .justify_between()
@@ -688,75 +688,91 @@ fn permissions(s: &State, t: Theme) -> El {
             )),
     );
     if s.models.permissions.is_empty() {
-        rules = rules.child(
+        return rules.child(
             text("Правил нет — действуют настройки opencode по умолчанию.".to_string())
                 .font(SMALL)
                 .color(t.text_secondary)
                 .padding(8.0),
         );
     }
+
+    let mut table = col()
+        .w_full()
+        .gap(0.0)
+        .radius(10.0)
+        .border(1.0, t.card_border)
+        .border_layout()
+        .child(
+            row()
+                .w_full()
+                .gap(10.0)
+                .padding(10.0)
+                .child(col().w(36.0).child(table_head(t, "№")))
+                .child(col().w(150.0).child(table_head(t, "Действие")))
+                .child(col().grow(1.0).min_w(0.0).child(table_head(t, "Ресурс")))
+                .child(col().w(120.0).child(table_head(t, "Эффект")))
+                .child(col().w(84.0).child(table_head(t, "Действия"))),
+        )
+        .child(divider(t));
     for (index, rule) in s.models.permissions.iter().enumerate() {
-        rules = rules.child(
-            flat_card(t)
-                .child(
-                    row()
-                        .w_full()
-                        .justify_between()
-                        .center_y()
-                        .child(
-                            text(format!("Правило {}", index + 1))
-                                .font(TINY)
-                                .color(t.text_secondary),
-                        )
-                        .child(button(
-                            "Удалить",
-                            ButtonKind::Ghost,
-                            true,
-                            t,
-                            move |s: &mut State| {
-                                if index < s.models.permissions.len() {
-                                    s.models.permissions.remove(index);
-                                }
-                                s.models.dirty = true;
-                            },
-                        )),
-                )
-                .child(
-                    row()
-                        .w_full()
-                        .gap(10.0)
-                        .items_start()
-                        .child(col().w(150.0).child(field(
-                            t,
-                            "Действие",
-                            &rule.action,
-                            "read",
-                            rune::edit_access(move |s: &mut State| {
-                                &mut s.models.permissions[index].action
-                            }),
-                        )))
-                        .child(col().grow(1.0).min_w(0.0).child(field(
-                            t,
-                            "Ресурс",
-                            &rule.resource,
-                            "**/.env*",
-                            rune::edit_access(move |s: &mut State| {
-                                &mut s.models.permissions[index].resource
-                            }),
-                        )))
-                        .child(col().w(120.0).child(field(
-                            t,
-                            "Эффект",
-                            &rule.effect,
-                            "deny",
-                            rune::edit_access(move |s: &mut State| {
-                                &mut s.models.permissions[index].effect
-                            }),
-                        ))),
-                ),
-        );
+        if index > 0 {
+            table = table.child(divider(t));
+        }
+        table = table.child(permission_row(t, rule, index));
     }
-    rules
+    rules.child(table)
+}
+
+/// Строка таблицы правил: номер, действие, ресурс, эффект и удаление справа.
+fn permission_row(t: Theme, rule: &PermissionForm, index: usize) -> El {
+    row()
+        .w_full()
+        .gap(10.0)
+        .padding(10.0)
+        .center_y()
+        .hover_fill(t.hover)
+        .child(col().w(36.0).center_y().child(
+            text(format!("{}", index + 1))
+                .font(TINY)
+                .color(t.text_secondary)
+                .px(10.0),
+        ))
+        .child(col().w(150.0).child(table_cell(
+            t,
+            "Действие",
+            &rule.action,
+            "read",
+            true,
+            rune::edit_access(move |s: &mut State| &mut s.models.permissions[index].action),
+        )))
+        .child(col().grow(1.0).min_w(0.0).child(table_cell(
+            t,
+            "Ресурс",
+            &rule.resource,
+            "**/.env*",
+            true,
+            rune::edit_access(move |s: &mut State| &mut s.models.permissions[index].resource),
+        )))
+        .child(col().w(120.0).child(table_cell(
+            t,
+            "Эффект",
+            &rule.effect,
+            "deny",
+            true,
+            rune::edit_access(move |s: &mut State| &mut s.models.permissions[index].effect),
+        )))
+        .child(col().w(84.0).center_y().child(button(
+            "Удалить",
+            ButtonKind::Ghost,
+            true,
+            t,
+            move |s: &mut State| {
+                if index < s.models.permissions.len() {
+                    s.models.permissions.remove(index);
+                }
+                s.models.dirty = true;
+            },
+        )))
 }
 
 fn raw_card(s: &State, t: Theme) -> El {
