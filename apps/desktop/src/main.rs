@@ -124,7 +124,9 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::{DeleteTarget, EditorMode, ModelForm, ProviderForm, RemoteModels};
+    use crate::state::{
+        DeleteTarget, EditorMode, ModelForm, PermissionForm, ProviderForm, RemoteModels,
+    };
     use rune::{Env, Runtime};
 
     fn runtime() -> Runtime<State> {
@@ -209,6 +211,41 @@ mod tests {
         assert!(rt.state.models.providers[0].editing);
         rt.click_by_role("button", "Готово");
         assert!(!rt.state.models.providers[0].editing);
+    }
+
+    #[test]
+    fn permission_rules_are_locked_until_edit() {
+        let mut rt = runtime();
+        rt.state.section = Section::Opencode;
+        rt.state.models.tab = OpencodeTab::Permissions;
+        rt.state.models.permissions = vec![PermissionForm::blank()];
+        rt.frame(0.0);
+
+        assert!(!rt.state.models.permissions_editing);
+        assert!(
+            rt.try_focus_by_role("textbox", "Ресурс").is_err(),
+            "правило закрыто до «Редактировать»"
+        );
+        let add = rt
+            .find_by_role("button", "Добавить правило")
+            .expect("add rule button");
+        assert!(add.disabled, "«Добавить правило» выключена до правки");
+
+        rt.click_by_role("button", "Редактировать");
+        rt.frame(0.0);
+        assert!(rt.state.models.permissions_editing);
+        let add = rt
+            .find_by_role("button", "Добавить правило")
+            .expect("add rule button");
+        assert!(!add.disabled, "в режиме правки правило можно добавить");
+
+        rt.click_by_role("button", "Добавить правило");
+        assert_eq!(rt.state.models.permissions.len(), 2);
+        assert!(rt.state.models.dirty, "новое правило ждёт «Сохранить»");
+
+        rt.click_by_role("button", "Готово");
+        assert!(!rt.state.models.permissions_editing);
+        assert!(rt.state.models.dirty, "правки остаются до сохранения");
     }
 
     #[test]

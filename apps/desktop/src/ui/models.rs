@@ -666,26 +666,52 @@ pub fn delete_dialog(s: &State, t: Theme) -> Option<El> {
 }
 
 fn permissions(s: &State, t: Theme) -> El {
+    let editing = s.models.permissions_editing;
     let rules = card(t).child(
         row()
             .w_full()
             .justify_between()
             .center_y()
+            .gap(12.0)
             .child(card_title(
                 t,
                 "Правила доступа",
-                "Что агенту разрешено читать и искать. Первое совпавшее правило побеждает.",
-            ))
-            .child(button(
-                "Добавить правило",
-                ButtonKind::Secondary,
-                true,
-                t,
-                |s: &mut State| {
-                    s.models.permissions.push(PermissionForm::blank());
-                    s.models.dirty = true;
+                if editing {
+                    "Поля открыты для правки — изменения вступят в силу после сохранения."
+                } else {
+                    "Что агенту разрешено читать и искать. Первое совпавшее правило побеждает. Чтобы изменить, нажмите «Редактировать»."
                 },
-            )),
+            ))
+            .child(
+                row()
+                    .gap(8.0)
+                    .center_y()
+                    .child(button(
+                        "Добавить правило",
+                        ButtonKind::Secondary,
+                        editing,
+                        t,
+                        |s: &mut State| {
+                            s.models.permissions.push(PermissionForm::blank());
+                            s.models.dirty = true;
+                        },
+                    ))
+                    .child(if editing {
+                        button("Готово", ButtonKind::Primary, true, t, |s: &mut State| {
+                            s.models.permissions_editing = false;
+                        })
+                    } else {
+                        button(
+                            "Редактировать",
+                            ButtonKind::Secondary,
+                            true,
+                            t,
+                            |s: &mut State| {
+                                s.models.permissions_editing = true;
+                            },
+                        )
+                    }),
+            ),
     );
     if s.models.permissions.is_empty() {
         return rules.child(
@@ -718,13 +744,13 @@ fn permissions(s: &State, t: Theme) -> El {
         if index > 0 {
             table = table.child(divider(t));
         }
-        table = table.child(permission_row(t, rule, index));
+        table = table.child(permission_row(t, rule, index, editing));
     }
     rules.child(table)
 }
 
 /// Строка таблицы правил: номер, действие, ресурс, эффект и удаление справа.
-fn permission_row(t: Theme, rule: &PermissionForm, index: usize) -> El {
+fn permission_row(t: Theme, rule: &PermissionForm, index: usize, editing: bool) -> El {
     row()
         .w_full()
         .gap(10.0)
@@ -742,7 +768,7 @@ fn permission_row(t: Theme, rule: &PermissionForm, index: usize) -> El {
             "Действие",
             &rule.action,
             "read",
-            true,
+            editing,
             rune::edit_access(move |s: &mut State| &mut s.models.permissions[index].action),
         )))
         .child(col().grow(1.0).min_w(0.0).child(table_cell(
@@ -750,7 +776,7 @@ fn permission_row(t: Theme, rule: &PermissionForm, index: usize) -> El {
             "Ресурс",
             &rule.resource,
             "**/.env*",
-            true,
+            editing,
             rune::edit_access(move |s: &mut State| &mut s.models.permissions[index].resource),
         )))
         .child(col().w(120.0).child(table_cell(
@@ -758,13 +784,13 @@ fn permission_row(t: Theme, rule: &PermissionForm, index: usize) -> El {
             "Эффект",
             &rule.effect,
             "deny",
-            true,
+            editing,
             rune::edit_access(move |s: &mut State| &mut s.models.permissions[index].effect),
         )))
         .child(col().w(84.0).center_y().child(button(
             "Удалить",
             ButtonKind::Ghost,
-            true,
+            editing,
             t,
             move |s: &mut State| {
                 if index < s.models.permissions.len() {

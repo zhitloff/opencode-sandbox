@@ -520,6 +520,8 @@ pub struct ModelsPage {
     pub doc: Option<OpencodeDocument>,
     pub providers: Vec<ProviderForm>,
     pub permissions: Vec<PermissionForm>,
+    /// Правила открыты для правки только после нажатия «Редактировать».
+    pub permissions_editing: bool,
     pub selected: usize,
     pub raw: TextEdit,
     pub dirty: bool,
@@ -803,6 +805,7 @@ impl ModelsPage {
                 effect: form_text(&permission.effect),
             })
             .collect();
+        self.permissions_editing = false;
         if self.selected >= self.providers.len() {
             self.selected = self.providers.len().saturating_sub(1);
         }
