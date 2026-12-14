@@ -46,7 +46,7 @@ fn managed_hint(t: Theme) -> El {
                 .wrap(),
         )
         .child(
-            text("Полный файл — в разделе «.env».".to_string())
+            text("Полный файл — в режиме «.env».".to_string())
                 .font(TINY)
                 .color(t.text_secondary.alpha(0.7)),
         )
@@ -73,21 +73,7 @@ fn top_bar(s: &State, t: Theme) -> El {
             }),
         ],
     );
-    let right = row().gap(8.0).center_y().child(mode);
-    row()
-        .w_full()
-        .justify_between()
-        .center_y()
-        .gap(16.0)
-        .child(
-            text(match s.env.mode {
-                EditorMode::Form => "Переменные окружения",
-                EditorMode::Raw => ".env целиком",
-            })
-            .font(H2)
-            .color(t.text),
-        )
-        .child(right)
+    row().w_full().justify_end().center_y().child(mode)
 }
 
 fn workspace_card(s: &State, t: Theme) -> El {
@@ -107,7 +93,7 @@ fn workspace_card(s: &State, t: Theme) -> El {
                 .center_y()
                 .child(card_title(
                     t,
-                    "Рабочий каталог",
+                    "Каталог проекта",
                     "Монтируется в /workspace. Здесь агент видит ваш проект.",
                 ))
                 .child(status),

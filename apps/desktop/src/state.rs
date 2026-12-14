@@ -33,7 +33,7 @@ impl Section {
             Section::Docker => "Docker",
             Section::Opencode => "Провайдеры",
             Section::Proxy => "Прокси (nginx)",
-            Section::Env => ".env",
+            Section::Env => "Рабочий каталог",
         }
     }
 
@@ -43,7 +43,7 @@ impl Section {
             Section::Docker => "D",
             Section::Opencode => "П",
             Section::Proxy => "P",
-            Section::Env => "E",
+            Section::Env => "К",
         }
     }
 
@@ -53,7 +53,7 @@ impl Section {
             Section::Docker => "Контейнеры и логи",
             Section::Opencode => "Модели и доступ",
             Section::Proxy => "Маршруты и порты",
-            Section::Env => "Пути и переменные",
+            Section::Env => "Проект и хранилище",
         }
     }
 
@@ -63,7 +63,7 @@ impl Section {
             Section::Docker => "Окружение Docker",
             Section::Opencode => "Провайдеры",
             Section::Proxy => "nginx и маршруты",
-            Section::Env => "Переменные окружения",
+            Section::Env => "Рабочий каталог",
         }
     }
 
