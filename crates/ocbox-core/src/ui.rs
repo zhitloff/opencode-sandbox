@@ -6,7 +6,13 @@
 //! token is a supported opencode mechanism, not an app-specific hack.
 
 /// Address of the UI published by the nginx proxy.
-pub const UI_BASE_URL: &str = "http://localhost:4096/";
+///
+/// Открываем по `127.0.0.1`, а не по `localhost`: браузер хранит сохранённые
+/// серверы opencode в localStorage, привязанном к origin. Если там осталась
+/// старая запись с прежним паролем (после пересоздания контейнера он меняется),
+/// UI подставляет её вместо `auth_token` из ссылки и показывает экран
+/// подключения. Чистый origin `127.0.0.1` обходит такие устаревшие записи.
+pub const UI_BASE_URL: &str = "http://127.0.0.1:4096/";
 
 /// Builds the UI address, adding an `auth_token` for a one-click sign-in when
 /// the password is already known. Without a password the plain address opens
@@ -67,16 +73,16 @@ mod tests {
 
     #[test]
     fn without_password_opens_the_connect_screen() {
-        assert_eq!(ui_url(None), "http://localhost:4096/");
-        assert_eq!(ui_url(Some("")), "http://localhost:4096/");
-        assert_eq!(ui_url(Some("   ")), "http://localhost:4096/");
+        assert_eq!(ui_url(None), "http://127.0.0.1:4096/");
+        assert_eq!(ui_url(Some("")), "http://127.0.0.1:4096/");
+        assert_eq!(ui_url(Some("   ")), "http://127.0.0.1:4096/");
     }
 
     #[test]
     fn password_becomes_an_auth_token() {
         assert_eq!(
             ui_url(Some("test")),
-            "http://localhost:4096/?auth_token=b3BlbmNvZGU6dGVzdA%3D%3D"
+            "http://127.0.0.1:4096/?auth_token=b3BlbmNvZGU6dGVzdA%3D%3D"
         );
     }
 

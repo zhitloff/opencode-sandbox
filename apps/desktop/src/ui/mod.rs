@@ -399,7 +399,7 @@ fn status_bar(s: &State, t: Theme) -> El {
             if s.docker.error.is_some() {
                 "Docker недоступен — проверьте Docker Desktop".to_string()
             } else if s.docker.environment().all_running {
-                "Окружение работает · UI на http://localhost:4096/".to_string()
+                "Окружение работает · UI на http://127.0.0.1:4096/".to_string()
             } else {
                 "Готово".to_string()
             },

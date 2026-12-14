@@ -24,4 +24,4 @@ pub use models::{DEFAULT_ENDPOINT, container_url, models_url, parse_models};
 pub use nginx::{Directive, LocationVm, NginxDocument, NginxParseException, ServerVm};
 pub use opencode::{Model, OpencodeDocument, PROVIDER_PACKAGES, Permission, Provider};
 pub use settings::{AppSettings, default_settings_path};
-pub use ui::ui_url;
+pub use ui::{UI_BASE_URL, ui_url};
