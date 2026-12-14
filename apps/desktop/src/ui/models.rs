@@ -175,14 +175,7 @@ fn free_models_toggle(s: &State, t: Theme) -> El {
                         } else {
                             "Бесплатные модели OpenCode скрыты"
                         });
-                        s.set_toast(
-                            if visible {
-                                "Бесплатные модели OpenCode включены — перезапустите opencode в разделе Docker"
-                            } else {
-                                "Бесплатные модели OpenCode скрыты — перезапустите opencode в разделе Docker"
-                            },
-                            true,
-                        )
+                        s.models.pending_free_models_restart = true;
                     }
                     Err(error) => {
                         s.log_error(format!("Не удалось сохранить .env: {error}"));
@@ -758,6 +751,43 @@ fn model_table_row(
                 });
             },
         )))
+}
+
+/// Окно подтверждения перезапуска opencode после переключения бесплатных моделей.
+pub fn free_models_restart_dialog(s: &State, t: Theme) -> Option<El> {
+    if !s.models.pending_free_models_restart {
+        return None;
+    }
+    let visible = s.env.free_models_visible();
+    let message = format!(
+        "{} — настройка сохранена в .env. Чтобы изменение применилось, контейнер opencode нужно пересоздать. Перезапустить его сейчас?",
+        if visible {
+            "Бесплатные модели OpenCode включены"
+        } else {
+            "Бесплатные модели OpenCode скрыты"
+        }
+    );
+    Some(dialog(
+        t,
+        "free-models-restart-dialog",
+        "Перезапустить opencode?",
+        &message,
+        [
+            button("Позже", ButtonKind::Secondary, true, t, |s: &mut State| {
+                s.dismiss_free_models_restart();
+            }),
+            button(
+                "Перезапустить opencode",
+                ButtonKind::Primary,
+                s.docker.busy.is_none(),
+                t,
+                |s: &mut State| {
+                    s.confirm_free_models_restart();
+                },
+            ),
+        ],
+        |s: &mut State| s.dismiss_free_models_restart(),
+    ))
 }
 
 /// Окно подтверждения удаления провайдера или модели.

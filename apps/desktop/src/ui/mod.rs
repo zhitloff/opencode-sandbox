@@ -55,6 +55,9 @@ pub fn view(s: &State, _cx: &mut Cx<State>) -> El {
         root = root.child(menu);
     }
     // Подтверждения рисуются поверх всей страницы, а не внутри неё.
+    if let Some(dialog) = models::free_models_restart_dialog(s, t) {
+        root = root.child(dialog);
+    }
     if let Some(dialog) = models::delete_dialog(s, t) {
         root = root.child(dialog);
     }

@@ -321,6 +321,29 @@ impl State {
         }
     }
 
+    /// Закрывает окно «Перезапустить opencode?» без перезапуска и напоминает,
+    /// что настройка вступит в силу после пересоздания контейнера.
+    pub fn dismiss_free_models_restart(&mut self) {
+        if !self.models.pending_free_models_restart {
+            return;
+        }
+        self.models.pending_free_models_restart = false;
+        self.set_toast(
+            if self.env.free_models_visible() {
+                "Бесплатные модели OpenCode включены — перезапустите opencode в разделе Docker"
+            } else {
+                "Бесплатные модели OpenCode скрыты — перезапустите opencode в разделе Docker"
+            },
+            true,
+        );
+    }
+
+    /// Подтверждает перезапуск: пересоздаёт opencode, чтобы он перечитал `.env`.
+    pub fn confirm_free_models_restart(&mut self) {
+        self.models.pending_free_models_restart = false;
+        self.start_action(DockerAction::RestartOpencode);
+    }
+
     /// Убирает каталог из списка ранее выбранных и сохраняет настройки.
     pub fn forget_recent_workspace(&mut self, index: usize) {
         if !self.settings.forget(index) {
