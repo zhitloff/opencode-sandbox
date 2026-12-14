@@ -109,9 +109,14 @@ if [[ -n "$BUMP" ]]; then
 fi
 
 TAG="v$VERSION"
+TAG_EXISTS=0
 if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
-    echo "Тег $TAG уже существует." >&2
-    exit 1
+    if [[ "$(git rev-parse "$TAG^{commit}")" != "$(git rev-parse HEAD)" ]]; then
+        echo "Тег $TAG уже существует и указывает не на HEAD." >&2
+        exit 1
+    fi
+    echo "==> Тег $TAG уже создан локально, отправляю его"
+    TAG_EXISTS=1
 fi
 
 if [[ "$SKIP_TESTS" -eq 0 && "$DRY_RUN" -eq 0 ]]; then
@@ -120,12 +125,16 @@ if [[ "$SKIP_TESTS" -eq 0 && "$DRY_RUN" -eq 0 ]]; then
 fi
 
 if [[ "$DRY_RUN" -eq 1 ]]; then
-    echo "[dry-run] git tag -a $TAG -m \"Выпуск $TAG\""
+    if [[ "$TAG_EXISTS" -eq 0 ]]; then
+        echo "[dry-run] git tag -a $TAG -m \"Выпуск $TAG\""
+    fi
     echo "[dry-run] git push origin HEAD && git push origin $TAG"
     exit 0
 fi
 
-git tag -a "$TAG" -m "Выпуск $TAG"
+if [[ "$TAG_EXISTS" -eq 0 ]]; then
+    git tag -a "$TAG" -m "Выпуск $TAG"
+fi
 echo "==> Отправка $TAG в origin"
 git push origin HEAD
 git push origin "$TAG"
