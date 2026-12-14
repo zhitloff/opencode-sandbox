@@ -1,7 +1,7 @@
 //! User-level settings that live outside the managed docker project.
 //!
 //! The only setting for now is the list of workspace directories chosen
-//! earlier: the `.env` page offers them so a previous project can be picked
+//! earlier: the workspace page offers them so a previous project can be picked
 //! again. The file is `~/.opencode-sandbox/settings.json`, next to the default
 //! workspace, and never travels with `docker-opencode/`.
 
@@ -10,9 +10,6 @@ use std::path::{Path, PathBuf};
 use serde_json::{Map, Value};
 
 use crate::config::{ConfigError, FileIo, home_dir, normalize};
-
-/// How many recent workspaces are kept; the oldest fall off the list.
-pub const MAX_RECENT_WORKSPACES: usize = 6;
 
 const RECENT_KEY: &str = "recentWorkspaces";
 
@@ -60,8 +57,8 @@ impl AppSettings {
         &self.recent_workspaces
     }
 
-    /// Puts `path` in front of the recent list, dropping duplicates and the
-    /// oldest entries. Returns `true` when the list actually changed.
+    /// Puts `path` in front of the recent list, dropping duplicates. The list
+    /// has no size limit. Returns `true` when the list actually changed.
     pub fn remember(&mut self, path: &Path) -> bool {
         if path.as_os_str().is_empty() || path.to_string_lossy().trim().is_empty() {
             return false;
@@ -70,8 +67,18 @@ impl AppSettings {
         let before = self.recent_workspaces.clone();
         self.recent_workspaces.retain(|entry| entry != &path);
         self.recent_workspaces.insert(0, path);
-        self.recent_workspaces.truncate(MAX_RECENT_WORKSPACES);
         self.recent_workspaces != before
+    }
+
+    /// Drops the recent workspace at `index`. Returns `true` when an entry was
+    /// removed.
+    pub fn forget(&mut self, index: usize) -> bool {
+        if index < self.recent_workspaces.len() {
+            self.recent_workspaces.remove(index);
+            true
+        } else {
+            false
+        }
     }
 
     pub fn save(&self) -> Result<(), ConfigError> {
@@ -137,16 +144,36 @@ mod tests {
     }
 
     #[test]
-    fn recent_list_keeps_only_the_newest_entries() {
+    fn recent_list_keeps_every_entry() {
         let mut settings = AppSettings::load_from(temp_settings());
-        for index in 0..MAX_RECENT_WORKSPACES + 3 {
+        for index in 0..24 {
             settings.remember(Path::new(&format!("/tmp/project-{index}")));
         }
-        assert_eq!(settings.recent_workspaces().len(), MAX_RECENT_WORKSPACES);
+        assert_eq!(settings.recent_workspaces().len(), 24);
         assert_eq!(
             settings.recent_workspaces()[0],
-            PathBuf::from(format!("/tmp/project-{}", MAX_RECENT_WORKSPACES + 2))
+            PathBuf::from("/tmp/project-23")
         );
+        assert_eq!(
+            settings.recent_workspaces()[23],
+            PathBuf::from("/tmp/project-0")
+        );
+    }
+
+    #[test]
+    fn forgetting_removes_only_the_given_entry() {
+        let mut settings = AppSettings::load_from(temp_settings());
+        settings.remember(Path::new("/tmp/one"));
+        settings.remember(Path::new("/tmp/two"));
+        settings.remember(Path::new("/tmp/three"));
+
+        assert!(settings.forget(1));
+        assert_eq!(
+            settings.recent_workspaces(),
+            [PathBuf::from("/tmp/three"), PathBuf::from("/tmp/one")]
+        );
+        assert!(!settings.forget(5));
+        assert_eq!(settings.recent_workspaces().len(), 2);
     }
 
     #[test]

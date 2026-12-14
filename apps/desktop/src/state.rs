@@ -274,6 +274,19 @@ impl State {
             .map_err(|error| format!("каталог не запомнен: {error}"))
     }
 
+    /// Убирает каталог из списка ранее выбранных и сохраняет настройки.
+    pub fn forget_recent_workspace(&mut self, index: usize) {
+        if !self.settings.forget(index) {
+            return;
+        }
+        match self.settings.save() {
+            Ok(()) => self.set_toast("Каталог убран из ранее выбранных", true),
+            Err(error) => {
+                self.set_toast(format!("Не удалось сохранить настройки: {error}"), false)
+            }
+        }
+    }
+
     pub fn workspace_path(&self) -> Option<PathBuf> {
         let layout = self.layout.as_ref()?;
         layout.resolve_workspace(&self.env.workspace.text)

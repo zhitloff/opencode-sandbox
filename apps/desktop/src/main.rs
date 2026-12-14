@@ -631,13 +631,43 @@ mod tests {
         rt.state.settings = settings;
         rt.frame(0.0);
 
-        rt.click_by_role("button", "/tmp/previous/project");
+        rt.click_by_role_in("recent-0", "button", "Выбрать");
         rt.frame(0.0);
 
         assert_eq!(
             rt.state.env.workspace.text, "/tmp/previous/project",
-            "нажатие на недавний каталог подставляет путь"
+            "«Выбрать» подставляет путь из таблицы"
         );
         assert!(rt.state.env.dirty, "выбор ждёт «Сохранить»");
+    }
+
+    #[test]
+    fn env_page_deletes_recent_workspace_from_table() {
+        let mut rt = runtime();
+        rt.state.section = Section::Env;
+        rt.state.env.workspace = rune::TextEdit::new("/tmp/current-project");
+
+        let settings_path = std::env::temp_dir().join(format!(
+            "ocbox-recent-delete-ui-{}.json",
+            std::process::id()
+        ));
+        let mut settings = ocbox_core::AppSettings::load_from(&settings_path);
+        settings.remember(std::path::Path::new("/tmp/previous/project"));
+        settings.remember(std::path::Path::new("/tmp/older/project"));
+        rt.state.settings = settings;
+        rt.frame(0.0);
+
+        rt.click_by_role_in("recent-0", "button", "Удалить");
+        rt.frame(0.0);
+
+        assert_eq!(
+            rt.state.settings.recent_workspaces(),
+            [std::path::PathBuf::from("/tmp/previous/project")],
+            "«Удалить» убирает только выбранную строку"
+        );
+        assert_eq!(
+            rt.state.env.workspace.text, "/tmp/current-project",
+            "удаление из списка не меняет выбранный каталог"
+        );
     }
 }

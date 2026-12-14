@@ -1,7 +1,7 @@
 //! Workspace page: where the project is mounted into the container.
 
 use rune::tok::Theme;
-use rune::{El, col, row, text};
+use rune::{El, ScrollSpec, col, row, text};
 
 use crate::state::{State, short_path};
 use crate::ui::components::*;
@@ -138,66 +138,124 @@ fn workspace_card(s: &State, t: Theme) -> El {
     )
 }
 
-/// Список каталогов, выбранных ранее: нажатие подставляет путь в поле.
+/// Таблица каталогов, выбранных ранее: «Выбрать» подставляет путь в поле,
+/// «Удалить» убирает каталог из списка. Строк может быть сколько угодно —
+/// таблица прокручивается.
 fn recent_workspaces(s: &State, t: Theme) -> Option<El> {
     let current = s.workspace_path();
-    let entries: Vec<_> = s
+    let entries: Vec<(usize, &std::path::Path)> = s
         .settings
         .recent_workspaces()
         .iter()
-        .filter(|path| current.as_deref() != Some(path.as_path()))
+        .enumerate()
+        .filter(|(_, path)| current.as_deref() != Some(path.as_path()))
+        .map(|(index, path)| (index, path.as_path()))
         .collect();
     if entries.is_empty() {
         return None;
     }
 
-    let mut list = col().w_full().gap(6.0).child(
-        row()
-            .w_full()
-            .justify_between()
-            .center_y()
-            .child(
-                text("Ранее выбранные каталоги".to_string())
-                    .font(TINY)
-                    .color(t.text_secondary),
-            )
-            .child(
-                text("Нажмите, чтобы подставить путь".to_string())
-                    .font(TINY)
-                    .color(t.text_secondary.alpha(0.7)),
-            ),
-    );
-    for path in entries {
-        let label = short_path(path);
-        let target = path.clone();
-        let item = row()
-            .w_full()
-            .gap(10.0)
-            .center_y()
-            .padding(8.0)
-            .radius(7.0)
-            .fill(t.control_track)
-            .hover_fill(t.hover)
-            .press_fill(t.press)
-            .focusable(true)
-            .role("button")
-            .label(label.clone())
-            .child(
-                text("○".to_string())
-                    .font(MONO)
-                    .color(t.text_secondary.alpha(0.5)),
-            )
-            .child(
-                text(label)
-                    .font(MONO_SMALL)
-                    .color(t.text)
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .truncate_middle(),
-            )
-            .child(text("Выбрать".to_string()).font(TINY).color(accent()))
-            .on_press(move |s: &mut State| s.env.set_workspace(&target));
-        list = list.child(item);
+    let mut rows = col().w_full().gap(0.0);
+    for (row_index, (index, path)) in entries.into_iter().enumerate() {
+        if row_index > 0 {
+            rows = rows.child(divider(t));
+        }
+        rows = rows.child(recent_row(t, index, path));
     }
-    Some(list)
+
+    Some(
+        col()
+            .w_full()
+            .gap(6.0)
+            .child(
+                row()
+                    .w_full()
+                    .justify_between()
+                    .center_y()
+                    .child(
+                        text("Ранее выбранные каталоги".to_string())
+                            .font(TINY)
+                            .color(t.text_secondary),
+                    )
+                    .child(
+                        text("Нажмите «Выбрать», чтобы подставить путь".to_string())
+                            .font(TINY)
+                            .color(t.text_secondary.alpha(0.7)),
+                    ),
+            )
+            .child(
+                col()
+                    .w_full()
+                    .gap(0.0)
+                    .radius(10.0)
+                    .border(1.0, t.card_border)
+                    .border_layout()
+                    .child(
+                        row()
+                            .w_full()
+                            .gap(10.0)
+                            .padding(10.0)
+                            .child(
+                                col()
+                                    .w(15.0)
+                                    .child(table_head(t, " ")),
+                            )
+                            .child(
+                                col()
+                                    .grow(1.0)
+                                    .min_w(0.0)
+                                    .child(table_head(t, "Каталог")),
+                            )
+                            .child(col().w(176.0).child(table_head(t, "Действия"))),
+                    )
+                    .child(divider(t))
+                    .child(
+                        col()
+                            .w_full()
+                            .gap(0.0)
+                            .max_h(220.0)
+                            .scroll(ScrollSpec::default())
+                            .child(rows),
+                    ),
+            ),
+    )
+}
+
+fn recent_row(t: Theme, index: usize, path: &std::path::Path) -> El {
+    let label = short_path(path);
+    let target = path.to_path_buf();
+    row()
+        .w_full()
+        .gap(10.0)
+        .center_y()
+        .padding(10.0)
+        .hover_fill(t.hover)
+        .key(format!("recent-{index}"))
+        .child(
+            text("○".to_string())
+                .font(MONO_SMALL)
+                .color(t.text_secondary.alpha(0.5)),
+        )
+        .child(
+            text(label)
+                .font(MONO_SMALL)
+                .color(t.text)
+                .grow(1.0)
+                .min_w(0.0)
+                .truncate_middle(),
+        )
+        .child(button(
+            "Выбрать",
+            ButtonKind::Ghost,
+            true,
+            t,
+            move |s: &mut State| s.env.set_workspace(&target),
+        ))
+        .child(button(
+            "Удалить",
+            ButtonKind::Ghost,
+            true,
+            t,
+            move |s: &mut State| s.forget_recent_workspace(index),
+        ))
 }

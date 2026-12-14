@@ -21,5 +21,5 @@ pub use env::{EnvDocument, EnvEntry};
 pub use models::{DEFAULT_ENDPOINT, container_url, models_url, parse_models};
 pub use nginx::{Directive, LocationVm, NginxDocument, NginxParseException, ServerVm};
 pub use opencode::{Model, OpencodeDocument, PROVIDER_PACKAGES, Permission, Provider};
-pub use settings::{AppSettings, MAX_RECENT_WORKSPACES, default_settings_path};
+pub use settings::{AppSettings, default_settings_path};
 pub use ui::ui_url;
