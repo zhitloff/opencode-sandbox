@@ -77,7 +77,7 @@ impl Section {
             }
             Section::Opencode => "Провайдеры, модели и правила доступа агента в одном месте.",
             Section::Proxy => "Порты на хосте, адреса upstream и заголовки, которые видит сервер.",
-            Section::Env => "Куда монтируется проект и где opencode хранит конфигурацию и базу.",
+            Section::Env => "",
         }
     }
 }
@@ -1358,11 +1358,9 @@ impl From<ServerVm> for ServerForm {
 #[derive(Default)]
 pub struct EnvPage {
     pub layout: Option<ProjectLayout>,
-    pub mode: EditorMode,
     pub doc: Option<EnvDocument>,
     pub entries: Vec<EnvForm>,
     pub workspace: TextEdit,
-    pub raw: TextEdit,
     pub dirty: bool,
     pub error: Option<String>,
     pub load_error: Option<String>,
@@ -1396,33 +1394,13 @@ impl EnvPage {
             })
             .collect();
         self.workspace = form_text(document.value("WORKSPACE").unwrap_or(""));
-        self.raw = form_text(&text);
         self.doc = Some(document);
         self.dirty = false;
         self.error = None;
         self.load_error = None;
     }
 
-    pub fn to_raw(&mut self) {
-        if let Some(mut document) = self.doc.clone() {
-            self.apply_forms(&mut document);
-            self.raw = form_text(&document.render());
-            self.doc = Some(document);
-        }
-        self.mode = EditorMode::Raw;
-    }
-
-    pub fn to_form(&mut self) {
-        if !self.raw.text.trim().is_empty() {
-            let text = self.raw.text.clone();
-            let document = EnvDocument::parse(&text);
-            self.adopt(document, &text);
-        }
-        self.dirty = true;
-        self.mode = EditorMode::Form;
-    }
-
-    fn adopt(&mut self, document: EnvDocument, raw_text: &str) {
+    fn adopt(&mut self, document: EnvDocument) {
         self.entries = document
             .entries
             .iter()
@@ -1433,7 +1411,6 @@ impl EnvPage {
             })
             .collect();
         self.workspace = form_text(document.value("WORKSPACE").unwrap_or(""));
-        self.raw = form_text(raw_text);
         self.doc = Some(document);
         self.dirty = false;
         self.error = None;
@@ -1462,16 +1439,11 @@ impl EnvPage {
         let path = self
             .path()
             .ok_or_else(|| "Каталог проекта не найден".to_string())?;
-        let document = if self.mode == EditorMode::Raw {
-            EnvDocument::parse(&self.raw.text)
-        } else {
-            let mut document = self.doc.clone().unwrap_or_default();
-            self.apply_forms(&mut document);
-            document
-        };
+        let mut document = self.doc.clone().unwrap_or_default();
+        self.apply_forms(&mut document);
         let rendered = document.render();
         FileIo::write(&path, &rendered).map_err(|error| error.to_string())?;
-        self.adopt(document, &rendered);
+        self.adopt(document);
         self.workspace = self
             .doc
             .as_ref()

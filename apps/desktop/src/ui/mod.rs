@@ -338,19 +338,23 @@ fn header(s: &State, t: Theme) -> El {
                 .center_y()
                 .padding(20.0)
                 .px(24.0)
-                .child(
-                    col()
+                .child({
+                    let mut head = col()
                         .gap(3.0)
                         .min_w(0.0)
                         .shrink()
-                        .child(text(s.section.title().to_string()).font(H1).color(t.text))
-                        .child(
-                            text(s.section.subtitle().to_string())
+                        .child(text(s.section.title().to_string()).font(H1).color(t.text));
+                    let subtitle = s.section.subtitle();
+                    if !subtitle.is_empty() {
+                        head = head.child(
+                            text(subtitle.to_string())
                                 .font(SMALL)
                                 .color(t.text_secondary)
                                 .truncate(),
-                        ),
-                )
+                        );
+                    }
+                    head
+                })
                 .child(
                     row()
                         .gap(8.0)

@@ -1,13 +1,13 @@
-//! .env page: workspace selection and the raw `.env` editor.
+//! Workspace page: where the project is mounted into the container.
 
 use rune::tok::Theme;
 use rune::{El, col, row, text};
 
-use crate::state::{EditorMode, State, short_path};
+use crate::state::{State, short_path};
 use crate::ui::components::*;
 
 pub fn view(s: &State, t: Theme) -> El {
-    let mut page = col().w_full().gap(16.0).padding(24.0).child(top_bar(s, t));
+    let mut page = col().w_full().gap(16.0).padding(24.0);
 
     if let Some(error) = &s.env.load_error {
         page = page.child(error_row(t, &format!("Не удалось прочитать .env: {error}")));
@@ -16,64 +16,7 @@ pub fn view(s: &State, t: Theme) -> El {
         page = page.child(error_row(t, error));
     }
 
-    match s.env.mode {
-        EditorMode::Raw => page = page.child(raw_card(s, t)),
-        EditorMode::Form => {
-            page = page.child(workspace_card(s, t));
-            page = page.child(managed_hint(t));
-        }
-    }
-    page
-}
-
-/// Пояснение вместо скрытых служебных переменных: они заполняются сами.
-fn managed_hint(t: Theme) -> El {
-    row()
-        .w_full()
-        .gap(8.0)
-        .center_y()
-        .child(
-            text("●")
-                .font(MONO_SMALL)
-                .color(t.text_secondary.alpha(0.6)),
-        )
-        .child(
-            text("OPENCODE_CONFIG и OPENCODE_DATA создаются автоматически, менять их не нужно.")
-                .font(TINY)
-                .color(t.text_secondary)
-                .grow(1.0)
-                .min_w(0.0)
-                .wrap(),
-        )
-        .child(
-            text("Полный файл — в режиме «.env».".to_string())
-                .font(TINY)
-                .color(t.text_secondary.alpha(0.7)),
-        )
-}
-
-fn top_bar(s: &State, t: Theme) -> El {
-    let mode = segmented(
-        t,
-        [
-            segment(
-                t,
-                "Форма",
-                s.env.mode == EditorMode::Form,
-                |s: &mut State| {
-                    if s.env.mode == EditorMode::Raw {
-                        s.env.to_form();
-                    }
-                },
-            ),
-            segment(t, ".env", s.env.mode == EditorMode::Raw, |s: &mut State| {
-                if s.env.mode == EditorMode::Form {
-                    s.env.to_raw();
-                }
-            }),
-        ],
-    );
-    row().w_full().justify_end().center_y().child(mode)
+    page.child(workspace_card(s, t))
 }
 
 fn workspace_card(s: &State, t: Theme) -> El {
@@ -257,40 +200,4 @@ fn recent_workspaces(s: &State, t: Theme) -> Option<El> {
         list = list.child(item);
     }
     Some(list)
-}
-
-fn raw_card(s: &State, t: Theme) -> El {
-    card(t)
-        .child(card_title(
-            t,
-            ".env",
-            "Полный файл. Кавычки добавляются автоматически только при необходимости.",
-        ))
-        .child(code_area(
-            t,
-            &s.env.raw,
-            "WORKSPACE=\nOPENCODE_CONFIG=\nOPENCODE_DATA=\n",
-            420.0,
-            |s: &mut State| &mut s.env.raw,
-        ))
-        .child(
-            row()
-                .w_full()
-                .justify_between()
-                .center_y()
-                .child(
-                    text("После сохранения форма перечитает файл.".to_string())
-                        .font(TINY)
-                        .color(t.text_secondary),
-                )
-                .child(button(
-                    "Сохранить файл",
-                    ButtonKind::Primary,
-                    true,
-                    t,
-                    |s: &mut State| {
-                        s.save_all();
-                    },
-                )),
-        )
 }

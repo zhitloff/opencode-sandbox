@@ -569,7 +569,6 @@ mod tests {
     fn env_page_offers_folder_picker_and_default_reset() {
         let mut rt = runtime();
         rt.state.section = Section::Env;
-        rt.state.env.mode = EditorMode::Form;
         rt.state.env.workspace = rune::TextEdit::new("/tmp/custom-project");
         rt.state.env.dirty = false;
         rt.frame(0.0);
@@ -596,7 +595,6 @@ mod tests {
     fn env_page_hides_managed_variables() {
         let mut rt = runtime();
         rt.state.section = Section::Env;
-        rt.state.env.mode = EditorMode::Form;
         rt.state.env.entries = ["OPENCODE_CONFIG", "OPENCODE_DATA"]
             .iter()
             .map(|key| EnvForm {
@@ -623,7 +621,6 @@ mod tests {
     fn env_page_lists_recent_workspaces_and_picks_them() {
         let mut rt = runtime();
         rt.state.section = Section::Env;
-        rt.state.env.mode = EditorMode::Form;
         rt.state.env.workspace = rune::TextEdit::new("/tmp/current-project");
         rt.state.env.dirty = false;
 
