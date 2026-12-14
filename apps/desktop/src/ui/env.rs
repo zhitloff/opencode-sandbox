@@ -1,9 +1,9 @@
-//! .env page: workspace selection, storage paths and KEY=VALUE variables.
+//! .env page: workspace selection and the raw `.env` editor.
 
 use rune::tok::Theme;
 use rune::{El, col, row, text};
 
-use crate::state::{EditorMode, EnvForm, State, short_path};
+use crate::state::{EditorMode, State, short_path};
 use crate::ui::components::*;
 
 pub fn view(s: &State, t: Theme) -> El {
@@ -20,10 +20,36 @@ pub fn view(s: &State, t: Theme) -> El {
         EditorMode::Raw => page = page.child(raw_card(s, t)),
         EditorMode::Form => {
             page = page.child(workspace_card(s, t));
-            page = page.child(variables(s, t));
+            page = page.child(managed_hint(t));
         }
     }
     page
+}
+
+/// Пояснение вместо скрытых служебных переменных: они заполняются сами.
+fn managed_hint(t: Theme) -> El {
+    row()
+        .w_full()
+        .gap(8.0)
+        .center_y()
+        .child(
+            text("●")
+                .font(MONO_SMALL)
+                .color(t.text_secondary.alpha(0.6)),
+        )
+        .child(
+            text("OPENCODE_CONFIG и OPENCODE_DATA создаются автоматически, менять их не нужно.")
+                .font(TINY)
+                .color(t.text_secondary)
+                .grow(1.0)
+                .min_w(0.0)
+                .wrap(),
+        )
+        .child(
+            text("Полный файл — в разделе «.env».".to_string())
+                .font(TINY)
+                .color(t.text_secondary.alpha(0.7)),
+        )
 }
 
 fn top_bar(s: &State, t: Theme) -> El {
@@ -47,18 +73,7 @@ fn top_bar(s: &State, t: Theme) -> El {
             }),
         ],
     );
-    let mut right = row().gap(8.0).center_y().child(mode);
-    if s.env.mode == EditorMode::Form {
-        right = right.child(button(
-            "Добавить переменную",
-            ButtonKind::Primary,
-            true,
-            t,
-            |s: &mut State| {
-                s.env.add_entry();
-            },
-        ));
-    }
+    let right = row().gap(8.0).center_y().child(mode);
     row()
         .w_full()
         .justify_between()
@@ -256,82 +271,6 @@ fn recent_workspaces(s: &State, t: Theme) -> Option<El> {
         list = list.child(item);
     }
     Some(list)
-}
-
-fn variables(s: &State, t: Theme) -> El {
-    let mut list = card(t).child(
-        row()
-            .w_full()
-            .justify_between()
-            .center_y()
-            .child(card_title(
-                t,
-                "Переменные",
-                "Комментарии и пустые строки сохраняются. WORKSPACE задан выше.",
-            ))
-            .child(button(
-                "Добавить",
-                ButtonKind::Secondary,
-                true,
-                t,
-                |s: &mut State| {
-                    s.env.add_entry();
-                },
-            )),
-    );
-    let mut shown = 0usize;
-    for (index, entry) in s.env.entries.iter().enumerate() {
-        if entry.key.text.trim() == "WORKSPACE" {
-            continue;
-        }
-        shown += 1;
-        list = list.child(env_row(t, entry, index));
-    }
-    if shown == 0 {
-        list = list.child(
-            text("Других переменных нет.".to_string())
-                .font(SMALL)
-                .color(t.text_secondary)
-                .padding(8.0),
-        );
-    }
-    list
-}
-
-fn env_row(t: Theme, entry: &EnvForm, index: usize) -> El {
-    row()
-        .w_full()
-        .gap(10.0)
-        .items_end()
-        .padding(10.0)
-        .radius(9.0)
-        .fill(t.control_track)
-        .child(col().w(230.0).shrink().child(field(
-            t,
-            "Ключ",
-            &entry.key,
-            "OPENCODE_CONFIG",
-            rune::edit_access(move |s: &mut State| &mut s.env.entries[index].key),
-        )))
-        .child(col().grow(1.0).min_w(0.0).child(field(
-            t,
-            "Значение",
-            &entry.value,
-            "путь или значение",
-            rune::edit_access(move |s: &mut State| &mut s.env.entries[index].value),
-        )))
-        .child(button(
-            "Удалить",
-            ButtonKind::Ghost,
-            true,
-            t,
-            move |s: &mut State| {
-                if index < s.env.entries.len() {
-                    s.env.entries.remove(index);
-                }
-                s.env.dirty = true;
-            },
-        ))
 }
 
 fn raw_card(s: &State, t: Theme) -> El {

@@ -125,7 +125,8 @@ fn main() {
 mod tests {
     use super::*;
     use crate::state::{
-        DeleteTarget, EditorMode, ModelForm, PermissionForm, ProviderForm, RemoteModels, ServerForm,
+        DeleteTarget, EditorMode, EnvForm, ModelForm, PermissionForm, ProviderForm, RemoteModels,
+        ServerForm,
     };
     use rune::{Env, Runtime};
 
@@ -589,6 +590,33 @@ mod tests {
             .find_by_role("button", "Вернуть по умолчанию")
             .expect("кнопка сброса");
         assert!(reset.disabled, "на значении по умолчанию сброс не нужен");
+    }
+
+    #[test]
+    fn env_page_hides_managed_variables() {
+        let mut rt = runtime();
+        rt.state.section = Section::Env;
+        rt.state.env.mode = EditorMode::Form;
+        rt.state.env.entries = ["OPENCODE_CONFIG", "OPENCODE_DATA"]
+            .iter()
+            .map(|key| EnvForm {
+                key: rune::TextEdit::new(*key),
+                value: rune::TextEdit::new("/Users/you/.opencode-sandbox"),
+                leading: Vec::new(),
+            })
+            .collect();
+        rt.frame(0.0);
+
+        assert!(
+            rt.try_focus_by_role("textbox", "Ключ").is_err(),
+            "служебные переменные не показываются в форме"
+        );
+        assert!(
+            rt.find_by_role("button", "Добавить").is_err(),
+            "добавить переменную из формы нельзя — только в режиме «.env»"
+        );
+        rt.find_by_role("button", "Выбрать папку…")
+            .expect("рабочий каталог остаётся на странице");
     }
 
     #[test]

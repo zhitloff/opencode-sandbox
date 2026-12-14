@@ -1485,15 +1485,6 @@ impl EnvPage {
         self.layout.as_ref().map(ProjectLayout::env_file)
     }
 
-    pub fn add_entry(&mut self) {
-        self.entries.push(EnvForm {
-            key: form_text(""),
-            value: form_text(""),
-            leading: Vec::new(),
-        });
-        self.dirty = true;
-    }
-
     /// Оставляет в поле WORKSPACE путь, выбранный пользователем.
     pub fn set_workspace(&mut self, path: &std::path::Path) {
         self.workspace = form_text(&path.to_string_lossy());
