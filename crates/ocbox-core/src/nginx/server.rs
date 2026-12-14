@@ -1,7 +1,7 @@
 //! Editable view of one `server` block.
 
-use super::directives::{child_args, split_args, take};
-use super::{Directive, LocationVm, NginxParseException, NginxParser, NginxWriter};
+use super::directives::{child_args, parse_extras, render_extras, split_args, take};
+use super::{Directive, LocationVm, NginxParseException};
 
 const RESERVED_EXTRAS: &[&str] = &["listen", "server_name", "location", "server"];
 
@@ -32,7 +32,7 @@ impl ServerVm {
             origin: Some(origin.clone()),
             listen: child_args(origin, "listen"),
             server_name: child_args(origin, "server_name"),
-            extra_directives: render_extras(origin),
+            extra_directives: render_extras(origin, is_managed),
             locations: Vec::new(),
         };
         for child in origin.children_or_empty() {
@@ -97,7 +97,11 @@ impl ServerVm {
             .unwrap_or_else(|| Directive::leaf("server_name", Vec::new()));
         name.set_args(split_args(&self.server_name));
 
-        let extras = parse_extras(&self.extra_directives)?;
+        let extras = parse_extras(
+            &self.extra_directives,
+            is_reserved,
+            "редактируется отдельным полем и не может быть в доп. директивах",
+        )?;
         let mut location_directives = Vec::new();
         for location in &self.locations {
             location_directives.push(location.apply_to_directive()?);
@@ -123,41 +127,14 @@ impl ServerVm {
     }
 }
 
-fn parse_extras(text: &str) -> Result<Vec<Directive>, NginxParseException> {
-    if text.trim().is_empty() {
-        return Ok(Vec::new());
-    }
-    let parsed = NginxParser::parse_fragment(text)?;
-    let mut result = Vec::new();
-    for directive in parsed {
-        if !directive.is_comment_only()
-            && RESERVED_EXTRAS.contains(&directive.name().unwrap_or_default())
-        {
-            return Err(NginxParseException::new(
-                format!(
-                    "директива '{}' редактируется отдельным полем и не может быть в доп. директивах",
-                    directive.name().unwrap_or_default()
-                ),
-                0,
-            ));
-        }
-        result.push(directive);
-    }
-    Ok(result)
+fn is_reserved(directive: &Directive) -> bool {
+    !directive.is_comment_only() && RESERVED_EXTRAS.contains(&directive.name().unwrap_or_default())
 }
 
-fn render_extras(origin: &Directive) -> String {
-    let extras: Vec<Directive> = origin
-        .children_or_empty()
-        .iter()
-        .filter(|directive| {
-            directive.is_comment_only()
-                || !matches!(
-                    directive.name(),
-                    Some("listen") | Some("server_name") | Some("location")
-                )
-        })
-        .cloned()
-        .collect();
-    NginxWriter::write(&extras)
+fn is_managed(directive: &Directive) -> bool {
+    !directive.is_comment_only()
+        && matches!(
+            directive.name(),
+            Some("listen") | Some("server_name") | Some("location")
+        )
 }

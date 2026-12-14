@@ -1,8 +1,10 @@
 //! Editable view of one `location` block. Properties change freely; the nginx
 //! tree is updated only in [`LocationVm::apply_to_directive`].
 
-use super::directives::{child_args, header_value, split_args, take, take_header};
-use super::{Directive, NginxParseException, NginxParser, NginxWriter};
+use super::directives::{
+    child_args, header_value, parse_extras, render_extras, split_args, take, take_header,
+};
+use super::{Directive, NginxParseException};
 
 const MANAGED_HEADERS: &[&str] = &["Host", "X-Real-IP", "X-Forwarded-For"];
 
@@ -40,7 +42,7 @@ impl LocationVm {
             host_header: header_value(origin, "Host", "$host"),
             http_version_11: child_args(origin, "proxy_http_version") == "1.1",
             buffering_off: child_args(origin, "proxy_buffering") == "off",
-            extra_directives: render_extras(origin),
+            extra_directives: render_extras(origin, is_managed),
         }
     }
 
@@ -118,7 +120,11 @@ impl LocationVm {
             directive.set_args_str(&["off"]);
             children.push(directive);
         }
-        children.extend(parse_extras(&self.extra_directives)?);
+        children.extend(parse_extras(
+            &self.extra_directives,
+            is_managed,
+            "управляется формой и не может быть в доп. директивах",
+        )?);
 
         origin.set_args(split_args(&self.path));
         *origin.children_mut() = children;
@@ -138,27 +144,6 @@ impl LocationVm {
     }
 }
 
-fn parse_extras(text: &str) -> Result<Vec<Directive>, NginxParseException> {
-    if text.trim().is_empty() {
-        return Ok(Vec::new());
-    }
-    let parsed = NginxParser::parse_fragment(text)?;
-    let mut result = Vec::new();
-    for directive in parsed {
-        if is_managed(&directive) {
-            return Err(NginxParseException::new(
-                format!(
-                    "директива '{}' управляется формой и не может быть в доп. директивах",
-                    directive.name().unwrap_or_default()
-                ),
-                0,
-            ));
-        }
-        result.push(directive);
-    }
-    Ok(result)
-}
-
 fn is_managed(directive: &Directive) -> bool {
     if directive.is_comment_only() {
         return false;
@@ -172,14 +157,4 @@ fn is_managed(directive: &Directive) -> bool {
         }),
         _ => false,
     }
-}
-
-fn render_extras(origin: &Directive) -> String {
-    let extras: Vec<Directive> = origin
-        .children_or_empty()
-        .iter()
-        .filter(|directive| !is_managed(directive))
-        .cloned()
-        .collect();
-    NginxWriter::write(&extras)
 }

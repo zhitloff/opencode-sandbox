@@ -1,6 +1,6 @@
 //! Small operations shared by `ServerVm` and `LocationVm`.
 
-use super::Directive;
+use super::{Directive, NginxParseException, NginxParser, NginxWriter};
 
 /// Removes the first directive with `name` and returns it.
 pub(crate) fn take(nodes: &mut Vec<Directive>, name: &str) -> Option<Directive> {
@@ -49,6 +49,43 @@ pub(crate) fn header_value(directive: &Directive, header: &str, fallback: &str) 
 /// Splits a form value into directive arguments.
 pub(crate) fn split_args(value: &str) -> Vec<String> {
     value.split_whitespace().map(str::to_string).collect()
+}
+
+/// Parses extra directives from a form field, rejecting nodes the form owns.
+pub(crate) fn parse_extras(
+    text: &str,
+    is_managed: impl Fn(&Directive) -> bool,
+    reason: &str,
+) -> Result<Vec<Directive>, NginxParseException> {
+    if text.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    let parsed = NginxParser::parse_fragment(text)?;
+    let mut result = Vec::new();
+    for directive in parsed {
+        if is_managed(&directive) {
+            return Err(NginxParseException::new(
+                format!(
+                    "директива '{}' {reason}",
+                    directive.name().unwrap_or_default()
+                ),
+                0,
+            ));
+        }
+        result.push(directive);
+    }
+    Ok(result)
+}
+
+/// Renders children that the form does not manage back into the extras field.
+pub(crate) fn render_extras(origin: &Directive, is_managed: impl Fn(&Directive) -> bool) -> String {
+    let extras: Vec<Directive> = origin
+        .children_or_empty()
+        .iter()
+        .filter(|directive| !is_managed(directive))
+        .cloned()
+        .collect();
+    NginxWriter::write(&extras)
 }
 
 #[cfg(test)]
