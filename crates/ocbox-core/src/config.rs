@@ -82,11 +82,8 @@ pub const TEMPLATE_FILES: &[&str] = &[
     "nginx-proxy.conf",
     "opencode.json",
     ".env.example",
-    "README.md",
-    "opencode.md",
     "update-opencode.sh",
     "migrate-storage.sh",
-    "workspace/README.md",
 ];
 
 struct Template {
@@ -121,24 +118,12 @@ fn templates() -> &'static [Template] {
             bytes: include_bytes!("../../../docker-opencode/.env.example"),
         },
         Template {
-            name: "README.md",
-            bytes: include_bytes!("../../../docker-opencode/README.md"),
-        },
-        Template {
-            name: "opencode.md",
-            bytes: include_bytes!("../../../docker-opencode/opencode.md"),
-        },
-        Template {
             name: "update-opencode.sh",
             bytes: include_bytes!("../../../docker-opencode/update-opencode.sh"),
         },
         Template {
             name: "migrate-storage.sh",
             bytes: include_bytes!("../../../docker-opencode/migrate-storage.sh"),
-        },
-        Template {
-            name: "workspace/README.md",
-            bytes: include_bytes!("../../../docker-opencode/workspace/README.md"),
         },
     ]
 }
@@ -316,10 +301,6 @@ impl ProjectLayout {
 
     pub fn env_example(&self) -> PathBuf {
         self.root.join(".env.example")
-    }
-
-    pub fn readme(&self) -> PathBuf {
-        self.root.join("README.md")
     }
 
     pub fn is_complete(&self) -> bool {
