@@ -3,7 +3,9 @@
 use crate::theme::Theme;
 use rune::{El, ScrollSpec, col, row, text};
 
-use crate::state::{State, short_path};
+use ocbox_core::short_path;
+
+use crate::state::State;
 use crate::ui::components::*;
 
 pub fn view(s: &State, t: Theme) -> El {

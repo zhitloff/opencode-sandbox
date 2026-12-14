@@ -2,10 +2,10 @@
 
 use std::path::PathBuf;
 
-use ocbox_core::{EnvDocument, EnvEntry, FileIo, ProjectLayout};
+use ocbox_core::{EnvDocument, EnvEntry, FileIo, ProjectLayout, short_path};
 use rune::TextEdit;
 
-use super::{form_text, short_path};
+use super::form_text;
 
 // ------------------------------------------------------------------------ env
 

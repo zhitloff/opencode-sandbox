@@ -2,9 +2,10 @@
 
 use std::path::PathBuf;
 
+use ocbox_core::short_path;
 use rune::TextEdit;
 
-use super::{form_text, short_path};
+use super::form_text;
 
 // ----------------------------------------------------------------------- logs
 

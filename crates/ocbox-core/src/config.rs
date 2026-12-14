@@ -323,16 +323,7 @@ impl ProjectLayout {
 
     /// `~`-shortened path for the interface.
     pub fn display_path(&self) -> String {
-        let text = self.root.to_string_lossy();
-        if let Some(home) = home_dir() {
-            let home = home.to_string_lossy();
-            if !home.is_empty() {
-                if let Some(rest) = text.strip_prefix(home.as_ref()) {
-                    return format!("~{rest}");
-                }
-            }
-        }
-        text.into_owned()
+        short_path(&self.root)
     }
 
     /// Expands `WORKSPACE` to a path on disk. Relative paths are resolved from
@@ -513,6 +504,20 @@ pub fn home_dir() -> Option<PathBuf> {
     let home = std::env::var_os("HOME");
     home.map(PathBuf::from)
         .filter(|path| !path.as_os_str().is_empty())
+}
+
+/// `~`-shortened path for the interface.
+pub fn short_path(path: &Path) -> String {
+    let text = path.to_string_lossy();
+    if let Some(home) = home_dir() {
+        let home = home.to_string_lossy();
+        if !home.is_empty()
+            && let Some(rest) = text.strip_prefix(home.as_ref())
+        {
+            return format!("~{rest}");
+        }
+    }
+    text.into_owned()
 }
 
 /// Lexically normalizes `.`/`..` without touching the filesystem.

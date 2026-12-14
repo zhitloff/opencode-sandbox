@@ -1,6 +1,10 @@
 //! Docker page state and available compose actions.
 
-use ocbox_core::{ContainerStatus, PsResult};
+use std::time::Duration;
+
+use ocbox_core::{ContainerStatus, DockerService, PsResult};
+
+use super::State;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DockerAction {
@@ -72,5 +76,204 @@ impl DockerPage {
         } else {
             "Остановлено"
         }
+    }
+}
+
+impl State {
+    /// Применяет результат `docker compose ps` и пишет в журнал только смену
+    /// состояния, чтобы опрос раз в три секунды не засорял лог.
+    fn apply_ps(&mut self, result: PsResult) {
+        let previous_error = self.docker.error.clone();
+        let previous_containers = self.docker.containers.clone();
+        self.docker.apply(result);
+        if self.docker.error != previous_error {
+            match &self.docker.error {
+                Some(error) => self.log_warn(format!("Docker недоступен: {error}")),
+                None => self.log_info("Docker снова доступен"),
+            }
+        } else if self.docker.error.is_none() && self.docker.containers != previous_containers {
+            self.log_info(format!("Docker: {}", self.containers_summary()));
+        }
+    }
+
+    fn containers_summary(&self) -> String {
+        if self.docker.containers.is_empty() {
+            return "контейнеры не созданы".into();
+        }
+        self.docker
+            .containers
+            .iter()
+            .map(|container| {
+                let name = if container.service.is_empty() {
+                    &container.name
+                } else {
+                    &container.service
+                };
+                format!("{name}={}", container.state)
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    pub fn start_background(&mut self) {
+        let Some(handle) = self.handle.clone() else {
+            return;
+        };
+        self.refresh_ps();
+
+        let Some(layout) = self.layout.clone() else {
+            return;
+        };
+        // Poll the compose state every three seconds; the UI only commits when
+        // something actually changed.
+        rune::task::spawn("ocbox docker poll", move || {
+            loop {
+                std::thread::sleep(Duration::from_secs(3));
+                let result = DockerService::new(layout.clone()).ps();
+                handle.update_if(move |state, tx| {
+                    let changed = state.docker.containers != result.containers
+                        || state.docker.error != result.error;
+                    if changed {
+                        state.apply_ps(result);
+                        tx.instant();
+                    }
+                    changed
+                });
+            }
+        })
+        .ok();
+    }
+
+    pub fn refresh_ps(&mut self) {
+        let Some(handle) = self.handle.clone() else {
+            return;
+        };
+        let Some(layout) = self.layout.clone() else {
+            return;
+        };
+        self.docker.loading = true;
+        rune::task::spawn("ocbox docker ps", move || {
+            let result = DockerService::new(layout).ps();
+            handle.update(move |state, tx| {
+                state.docker.loading = false;
+                state.apply_ps(result);
+                tx.instant();
+            });
+        })
+        .ok();
+    }
+
+    pub fn start_action(&mut self, action: DockerAction) {
+        if self.docker.busy.is_some() {
+            return;
+        }
+        let Some(handle) = self.handle.clone() else {
+            self.set_toast("Фоновые задачи ещё не готовы", false);
+            return;
+        };
+        let Some(layout) = self.layout.clone() else {
+            self.set_toast("Каталог проекта не найден", false);
+            return;
+        };
+
+        self.docker.busy = Some(action.label().to_string());
+        self.docker.result = None;
+        // Пароль opencode печатается в логах при старте: после перезапуска
+        // старый пароль может быть уже недействителен.
+        if matches!(
+            action,
+            DockerAction::Up
+                | DockerAction::Down
+                | DockerAction::RestartAll
+                | DockerAction::RestartOpencode
+                | DockerAction::RecreateOpencode
+        ) {
+            self.docker.password = None;
+        }
+        let label = action.label();
+        self.log_info(format!("Docker: {label} — запуск"));
+        rune::task::spawn("ocbox docker action", move || {
+            let service = DockerService::new(layout.clone());
+            let result = match action {
+                DockerAction::Up => service.up(),
+                DockerAction::Down => service.down(),
+                DockerAction::RestartAll => service.restart_all(),
+                DockerAction::RestartOpencode => service.restart_opencode(),
+                DockerAction::RecreateOpencode => service.recreate_opencode(),
+                DockerAction::RestartProxy => service.restart_proxy(),
+                DockerAction::CheckCompose => service.check_compose_config(),
+                DockerAction::CheckNginx => service.check_nginx(&layout.nginx_conf()),
+                DockerAction::Build => service.build(),
+                DockerAction::Logs => service.logs_both(300),
+                DockerAction::Password => service.logs_both(500),
+            };
+            let password = if matches!(action, DockerAction::Password) {
+                ocbox_core::LogParser::find_password(&result.output)
+            } else {
+                None
+            };
+            let logs = if matches!(action, DockerAction::Logs | DockerAction::Password) {
+                Some(result.output.clone())
+            } else {
+                None
+            };
+            let ps = service.ps();
+            let command_line = result.command_line();
+            handle.update(move |state, tx| {
+                state.docker.busy = None;
+                state.apply_ps(ps);
+                if let Some(logs) = logs {
+                    let lines = logs.lines().count();
+                    state.log_info(format!("{label}: прочитано строк — {lines}"));
+                    state.docker.logs = logs;
+                    state.docker.logs_visible = true;
+                }
+                if let Some(password) = password {
+                    state.docker.password = Some(password);
+                    state.log_info("Пароль UI найден в логах контейнеров");
+                }
+                let command_ok = result.ok();
+                let failure = || {
+                    let tail = result.output.trim();
+                    if tail.is_empty() {
+                        format!("{label}: код {}", result.exit_code)
+                    } else {
+                        format!("{label}: {}", tail.lines().last().unwrap_or(tail))
+                    }
+                };
+                let text = if command_ok {
+                    format!("{label}: готово")
+                } else {
+                    failure()
+                };
+                if command_ok {
+                    state.log_info(format!("Docker: {label}: готово"));
+                } else {
+                    // Вывод «логов» и поиска пароля содержит пароль UI —
+                    // в журнал приложения его не переносим.
+                    let sensitive = matches!(action, DockerAction::Logs | DockerAction::Password);
+                    let mut message = format!(
+                        "Docker: {label}: ошибка (код {}), команда: {command_line}",
+                        result.exit_code
+                    );
+                    if !sensitive {
+                        let output = result.output.trim();
+                        if !output.is_empty() {
+                            let clipped: String = output.chars().take(4000).collect();
+                            message.push('\n');
+                            message.push_str(&clipped);
+                            if output.chars().count() > 4000 {
+                                message.push_str("\n… вывод обрезан");
+                            }
+                        }
+                    }
+                    state.log_error(message);
+                }
+                state.docker.result = Some((text.clone(), command_ok));
+                state.set_toast(text, command_ok);
+                tx.instant();
+            });
+        })
+        .ok();
     }
 }

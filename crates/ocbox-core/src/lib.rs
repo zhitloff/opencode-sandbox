@@ -13,7 +13,7 @@ pub mod ui;
 
 pub use config::{
     ConfigError, FileIo, ProjectLayout, default_opencode_config_dir, default_opencode_data_dir,
-    default_workspace_dir,
+    default_workspace_dir, short_path,
 };
 pub use docker::{
     CommandResult, ContainerStatus, DockerService, EnvironmentState, LogParser, LogStream, PsResult,
