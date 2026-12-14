@@ -98,7 +98,11 @@ fn models_top_bar(s: &State, t: Theme) -> El {
             ),
         ],
     );
-    let mut right = row().gap(8.0).center_y().child(mode);
+    let mut right = row()
+        .gap(12.0)
+        .center_y()
+        .child(free_models_toggle(s, t))
+        .child(mode);
     if s.models.mode == EditorMode::Form {
         right = right.child(button(
             "Добавить провайдера",
@@ -131,6 +135,54 @@ fn models_top_bar(s: &State, t: Theme) -> El {
             ),
         })
         .child(right)
+}
+
+/// Компактный переключатель бесплатных моделей самого OpenCode в верхней
+/// строке вкладки. Живёт в `.env`, поэтому сохраняется сразу и требует
+/// пересоздания контейнера, чтобы попасть в окружение opencode.
+fn free_models_toggle(s: &State, t: Theme) -> El {
+    let visible = s.env.free_models_visible();
+    row()
+        .gap(8.0)
+        .center_y()
+        .child(
+            col()
+                .gap(1.0)
+                .items_end()
+                .child(
+                    text("Бесплатные модели OpenCode".to_string())
+                        .font(TINY)
+                        .color(t.text_secondary),
+                )
+                .child(
+                    text("после пересоздания контейнера".to_string())
+                        .font(TINY)
+                        .color(t.text_secondary.alpha(0.7)),
+                ),
+        )
+        .child(switch(
+            t,
+            "free-models-toggle",
+            "Показывать бесплатные модели OpenCode",
+            visible,
+            true,
+            |s: &mut State| {
+                let visible = !s.env.free_models_visible();
+                match s.env.set_free_models_visible(visible) {
+                    Ok(()) => s.set_toast(
+                        if visible {
+                            "Бесплатные модели OpenCode включены — пересоздайте opencode в разделе Docker"
+                        } else {
+                            "Бесплатные модели OpenCode скрыты — пересоздайте opencode в разделе Docker"
+                        },
+                        true,
+                    ),
+                    Err(error) => {
+                        s.set_toast(format!("Не удалось сохранить .env: {error}"), false)
+                    }
+                }
+            },
+        ))
 }
 
 fn editor(s: &State, t: Theme) -> El {

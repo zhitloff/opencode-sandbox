@@ -183,6 +183,12 @@ impl DockerService {
         self.run_compose(&["restart", "opencode"], 600)
     }
 
+    /// Пересоздаёт контейнер opencode, чтобы применились переменные окружения
+    /// из `.env` (обычный restart их не перечитывает).
+    pub fn recreate_opencode(&self) -> CommandResult {
+        self.run_compose(&["up", "-d", "--force-recreate", "opencode"], 600)
+    }
+
     pub fn restart_proxy(&self) -> CommandResult {
         self.run_compose(&["restart", "proxy"], 600)
     }

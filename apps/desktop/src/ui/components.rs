@@ -659,16 +659,16 @@ pub fn success_row(t: Theme, message: &str) -> El {
         )
 }
 
-pub fn toggle_row<S: 'static>(
+pub fn switch<S: 'static>(
     t: Theme,
+    key: &str,
     label: &str,
-    hint: &str,
     value: bool,
     enabled: bool,
     on_press: impl Fn(&mut S) + 'static,
 ) -> El {
     let mut toggle = el()
-        .key(format!("toggle-{label}"))
+        .key(key.to_string())
         .size(36.0, 20.0)
         .radius(10.0)
         .focusable(enabled)
@@ -688,6 +688,18 @@ pub fn toggle_row<S: 'static>(
     } else {
         toggle = toggle.opacity(0.45);
     }
+    toggle
+}
+
+pub fn toggle_row<S: 'static>(
+    t: Theme,
+    label: &str,
+    hint: &str,
+    value: bool,
+    enabled: bool,
+    on_press: impl Fn(&mut S) + 'static,
+) -> El {
+    let key = format!("toggle-{label}");
     row()
         .w_full()
         .justify_between()
@@ -703,7 +715,7 @@ pub fn toggle_row<S: 'static>(
                 .child(text(label.to_string()).font(SMALL).color(t.text))
                 .child(text(hint.to_string()).font(TINY).color(t.text_secondary)),
         )
-        .child(toggle)
+        .child(switch(t, &key, label, value, enabled, on_press))
 }
 
 pub fn muted(t: Theme, value: &str) -> El {

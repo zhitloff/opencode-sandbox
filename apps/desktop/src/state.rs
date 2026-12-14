@@ -444,6 +444,7 @@ impl State {
                 | DockerAction::Down
                 | DockerAction::RestartAll
                 | DockerAction::RestartOpencode
+                | DockerAction::RecreateOpencode
         ) {
             self.docker.password = None;
         }
@@ -455,6 +456,7 @@ impl State {
                 DockerAction::Down => service.down(),
                 DockerAction::RestartAll => service.restart_all(),
                 DockerAction::RestartOpencode => service.restart_opencode(),
+                DockerAction::RecreateOpencode => service.recreate_opencode(),
                 DockerAction::RestartProxy => service.restart_proxy(),
                 DockerAction::CheckCompose => service.check_compose_config(),
                 DockerAction::CheckNginx => service.check_nginx(&layout.nginx_conf()),
@@ -589,6 +591,7 @@ pub enum DockerAction {
     Down,
     RestartAll,
     RestartOpencode,
+    RecreateOpencode,
     RestartProxy,
     CheckCompose,
     CheckNginx,
@@ -604,6 +607,7 @@ impl DockerAction {
             DockerAction::Down => "Остановка",
             DockerAction::RestartAll => "Перезапуск",
             DockerAction::RestartOpencode => "Перезапуск opencode",
+            DockerAction::RecreateOpencode => "Пересоздание opencode",
             DockerAction::RestartProxy => "Перезапуск proxy",
             DockerAction::CheckCompose => "Проверка compose",
             DockerAction::CheckNginx => "Проверка nginx -t",
@@ -1378,6 +1382,11 @@ impl From<ServerVm> for ServerForm {
 
 // ------------------------------------------------------------------------ env
 
+/// Переменная compose, управляющая бесплатными моделями самого OpenCode:
+/// `1`/`true` — скрыть, `0` — показывать. При отсутствии ключа compose
+/// подставляет `1`, поэтому по умолчанию модели скрыты.
+const FREE_MODELS_KEY: &str = "OPENCODE_DISABLE_FREE_MODELS";
+
 #[derive(Default)]
 pub struct EnvPage {
     pub layout: Option<ProjectLayout>,
@@ -1407,15 +1416,7 @@ impl EnvPage {
             }
         };
         let document = EnvDocument::parse(&text);
-        self.entries = document
-            .entries
-            .iter()
-            .map(|entry| EnvForm {
-                key: form_text(&entry.key),
-                value: form_text(&entry.value),
-                leading: entry.leading.clone(),
-            })
-            .collect();
+        self.fill_entries(&document);
         self.workspace = form_text(document.value("WORKSPACE").unwrap_or(""));
         self.doc = Some(document);
         self.dirty = false;
@@ -1423,7 +1424,7 @@ impl EnvPage {
         self.load_error = None;
     }
 
-    fn adopt(&mut self, document: EnvDocument) {
+    fn fill_entries(&mut self, document: &EnvDocument) {
         self.entries = document
             .entries
             .iter()
@@ -1433,10 +1434,47 @@ impl EnvPage {
                 leading: entry.leading.clone(),
             })
             .collect();
+    }
+
+    fn adopt(&mut self, document: EnvDocument) {
+        self.fill_entries(&document);
         self.workspace = form_text(document.value("WORKSPACE").unwrap_or(""));
         self.doc = Some(document);
         self.dirty = false;
         self.error = None;
+    }
+
+    /// Показывать ли бесплатные модели OpenCode (обратное к
+    /// `OPENCODE_DISABLE_FREE_MODELS`). Без ключа compose подставляет `1`,
+    /// поэтому отсутствие настройки означает «скрыты».
+    pub fn free_models_visible(&self) -> bool {
+        let Some(document) = &self.doc else {
+            return false;
+        };
+        match document.value(FREE_MODELS_KEY).map(str::trim) {
+            None | Some("") => false,
+            Some(value) => !matches!(value.to_ascii_lowercase().as_str(), "1" | "true"),
+        }
+    }
+
+    /// Записывает переключатель бесплатных моделей в `.env` сразу, не ожидая
+    /// общей кнопки «Сохранить». Несохранённые правки WORKSPACE в форме при
+    /// этом остаются в поле и не пропадают.
+    pub fn set_free_models_visible(&mut self, visible: bool) -> Result<(), String> {
+        let path = self
+            .path()
+            .ok_or_else(|| "Каталог проекта не найден".to_string())?;
+        let mut document = self
+            .doc
+            .clone()
+            .ok_or_else(|| "Не удалось прочитать .env".to_string())?;
+        document.set(FREE_MODELS_KEY, if visible { "0" } else { "1" });
+        let rendered = document.render();
+        FileIo::write(&path, &rendered).map_err(|error| error.to_string())?;
+        self.fill_entries(&document);
+        self.doc = Some(document);
+        self.error = None;
+        Ok(())
     }
 
     fn apply_forms(&self, document: &mut EnvDocument) {
@@ -1797,6 +1835,58 @@ mod tests {
         );
         let long = fetch_error(&result(&"x".repeat(500), 1));
         assert_eq!(long.chars().count(), 241, "длинный текст обрезается");
+    }
+
+    #[test]
+    fn free_models_toggle_writes_env_and_keeps_comments() {
+        let layout = temp_layout();
+        std::fs::write(
+            layout.env_file(),
+            "# комментарий\nWORKSPACE=/tmp/project\nOPENCODE_CONFIG=/tmp/cfg\nOPENCODE_DATA=/tmp/data\n",
+        )
+        .unwrap();
+        let mut page = EnvPage::default();
+        page.load(&layout);
+
+        assert!(!page.free_models_visible(), "без ключа compose скрывает модели");
+
+        page.set_free_models_visible(true).unwrap();
+        assert!(page.free_models_visible());
+        let text = FileIo::read(&layout.env_file()).unwrap();
+        assert!(text.contains("OPENCODE_DISABLE_FREE_MODELS=0"));
+        assert!(text.contains("# комментарий"));
+        assert!(text.contains("WORKSPACE=/tmp/project"));
+
+        page.set_free_models_visible(false).unwrap();
+        assert!(!page.free_models_visible());
+        let text = FileIo::read(&layout.env_file()).unwrap();
+        assert!(text.contains("OPENCODE_DISABLE_FREE_MODELS=1"));
+
+        std::fs::write(
+            layout.env_file(),
+            "WORKSPACE=/tmp/project\nOPENCODE_DISABLE_FREE_MODELS=0\n",
+        )
+        .unwrap();
+        page.load(&layout);
+        assert!(page.free_models_visible(), "значение 0 включает модели");
+    }
+
+    #[test]
+    fn free_models_toggle_keeps_unsaved_workspace_edit() {
+        let layout = temp_layout();
+        std::fs::write(layout.env_file(), "WORKSPACE=/tmp/old\n").unwrap();
+        let mut page = EnvPage::default();
+        page.load(&layout);
+        page.workspace = form_text("/tmp/new");
+        page.dirty = true;
+
+        page.set_free_models_visible(true).unwrap();
+
+        assert_eq!(page.workspace.text, "/tmp/new");
+        assert!(page.dirty, "несохранённая правка WORKSPACE ждёт общей кнопки");
+        let text = FileIo::read(&layout.env_file()).unwrap();
+        assert!(text.contains("WORKSPACE=/tmp/old"));
+        assert!(text.contains("OPENCODE_DISABLE_FREE_MODELS=0"));
     }
 
     #[test]

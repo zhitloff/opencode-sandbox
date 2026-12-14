@@ -566,6 +566,46 @@ mod tests {
     }
 
     #[test]
+    fn models_page_toggles_free_models_in_env() {
+        let mut rt = runtime();
+        rt.state.section = Section::Opencode;
+        rt.state.models.tab = OpencodeTab::Models;
+        rt.state.models.mode = EditorMode::Form;
+
+        let dir = std::env::temp_dir().join(format!(
+            "ocbox-free-models-ui-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let layout = ocbox_core::ProjectLayout::new(dir);
+        std::fs::write(layout.env_file(), "WORKSPACE=/tmp/project\n").unwrap();
+        rt.state.env.load(&layout);
+        rt.frame(0.0);
+
+        let (x, y) = rt
+            .find("free-models-toggle")
+            .expect("переключатель бесплатных моделей");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.0);
+
+        assert!(rt.state.env.free_models_visible());
+        let text = std::fs::read_to_string(layout.env_file()).unwrap();
+        assert!(text.contains("OPENCODE_DISABLE_FREE_MODELS=0"));
+    }
+
+    #[test]
+    fn docker_page_offers_recreate_opencode() {
+        let mut rt = runtime();
+        demo_containers(&mut rt.state);
+        rt.state.section = Section::Docker;
+        rt.frame(0.0);
+        rt.find_by_role("button", "Пересоздать opencode")
+            .expect("кнопка пересоздания opencode в Docker");
+    }
+
+    #[test]
     fn env_page_offers_folder_picker_and_default_reset() {
         let mut rt = runtime();
         rt.state.section = Section::Env;

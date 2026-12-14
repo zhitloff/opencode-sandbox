@@ -49,6 +49,13 @@ pub fn view(s: &State, t: Theme) -> El {
         |s: &mut State| s.start_action(DockerAction::RestartOpencode),
     ));
     actions = actions.child(button(
+        "Пересоздать opencode",
+        ButtonKind::Ghost,
+        !busy && state.any,
+        t,
+        |s: &mut State| s.start_action(DockerAction::RecreateOpencode),
+    ));
+    actions = actions.child(button(
         "Рестарт proxy",
         ButtonKind::Ghost,
         !busy && ocbox_core::EnvironmentState::can_restart(&s.docker.containers, "proxy"),
