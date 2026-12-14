@@ -1,6 +1,7 @@
 //! All docker access lives here. Methods are synchronous and may block; the UI
 //! runs them on background threads and then applies the result to its state.
 
+use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -138,14 +139,21 @@ impl LogStream {
 pub struct DockerService {
     layout: ProjectLayout,
     docker_binary: String,
+    path_env: OsString,
 }
 
 impl DockerService {
     pub fn new(layout: ProjectLayout) -> Self {
         let docker_binary = find_docker();
+        let path_env = docker_path_env(
+            &docker_binary,
+            std::env::var_os("PATH").as_deref(),
+            crate::config::home_dir().as_deref(),
+        );
         Self {
             layout,
             docker_binary,
+            path_env,
         }
     }
 
@@ -348,6 +356,7 @@ impl DockerService {
         ]);
         let mut process = Command::new(&command[0]);
         process.args(&command[1..]);
+        process.env("PATH", &self.path_env);
         process.current_dir(self.layout.root());
         process.stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut child = match process.spawn() {
@@ -415,6 +424,7 @@ impl DockerService {
     fn execute(&self, command: Vec<String>, timeout_seconds: u64) -> CommandResult {
         let mut process = Command::new(&command[0]);
         process.args(&command[1..]);
+        process.env("PATH", &self.path_env);
         process.current_dir(self.layout.root());
         process.stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut child = match process.spawn() {
@@ -643,6 +653,44 @@ fn find_docker() -> String {
     "docker".into()
 }
 
+/// Каталоги, где Docker-дистрибутивы держат CLI-плагины и credential helper'ы.
+/// Приложению, запущенному из Finder, доступен минимальный PATH, поэтому без
+/// этих путей `docker compose` не находит `docker-credential-*`.
+fn docker_path_env(docker_binary: &str, current: Option<&OsStr>, home: Option<&Path>) -> OsString {
+    let mut entries: Vec<PathBuf> = Vec::new();
+    let mut push = |path: PathBuf| {
+        if !path.as_os_str().is_empty() && !entries.contains(&path) {
+            entries.push(path);
+        }
+    };
+
+    if let Some(current) = current {
+        for path in std::env::split_paths(current) {
+            push(path);
+        }
+    }
+    let binary = Path::new(docker_binary);
+    if binary.is_absolute()
+        && let Some(dir) = binary.parent()
+    {
+        push(dir.to_path_buf());
+    }
+    if let Some(home) = home {
+        push(home.join(".docker/bin"));
+    }
+    for dir in [
+        "/opt/homebrew/bin",
+        "/usr/local/bin",
+        "/Applications/Docker.app/Contents/Resources/bin",
+        "/Applications/OrbStack.app/Contents/MacOS/xbin",
+        "/Applications/Rancher Desktop.app/Contents/Resources/resources/darwin/bin",
+    ] {
+        push(PathBuf::from(dir));
+    }
+
+    std::env::join_paths(entries).unwrap_or_else(|_| current.unwrap_or_default().to_os_string())
+}
+
 /// Extracts the opencode UI password from logs.
 pub struct LogParser;
 
@@ -790,6 +838,43 @@ mod tests {
         assert_eq!(
             LogParser::find_password("Пароль: xyz").as_deref(),
             Some("xyz")
+        );
+    }
+
+    #[test]
+    fn docker_path_includes_credential_helpers_for_gui_launch() {
+        let home = Path::new("/Users/tester");
+        let path = docker_path_env(
+            "/Users/tester/.docker/bin/docker",
+            Some(OsStr::new("/usr/bin:/bin:/usr/sbin:/sbin")),
+            Some(home),
+        );
+        let entries: Vec<PathBuf> = std::env::split_paths(&path).collect();
+        assert_eq!(entries[0], PathBuf::from("/usr/bin"));
+        assert_eq!(entries[1], PathBuf::from("/bin"));
+        assert!(entries.contains(&PathBuf::from("/Users/tester/.docker/bin")));
+        assert!(entries.contains(&PathBuf::from(
+            "/Applications/Docker.app/Contents/Resources/bin"
+        )));
+        assert!(entries.contains(&PathBuf::from("/usr/local/bin")));
+    }
+
+    #[test]
+    fn docker_path_keeps_existing_order_without_duplicates() {
+        let path = docker_path_env(
+            "/Applications/Docker.app/Contents/Resources/bin/docker",
+            Some(OsStr::new("/usr/local/bin:/usr/bin:/usr/local/bin")),
+            None,
+        );
+        let entries: Vec<PathBuf> = std::env::split_paths(&path).collect();
+        assert_eq!(entries[0], PathBuf::from("/usr/local/bin"));
+        assert_eq!(entries[1], PathBuf::from("/usr/bin"));
+        assert_eq!(
+            entries
+                .iter()
+                .filter(|entry| entry.as_path() == Path::new("/usr/local/bin"))
+                .count(),
+            1
         );
     }
 
