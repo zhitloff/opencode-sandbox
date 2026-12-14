@@ -75,6 +75,39 @@ opencode (`OPENCODE_CONFIG`, `OPENCODE_DATA`) тоже создаются авт
 `opencode.json` приложения лежит в `~/.opencode-sandbox/opencode-config/` и при
 первом запуске создаётся из шаблона `docker-opencode/opencode.json`.
 
+## Сборка для macOS
+
+```bash
+scripts/package-macos.sh
+```
+
+Скрипт собирает release-бинарник, создаёт `dist/OpenCode Sandbox.app`
+(`Info.plist`, иконка `AppIcon.icns`), подписывает бандл (ad-hoc, если не задан
+`MACOS_SIGN_IDENTITY`), упаковывает его в
+`OpenCode-Sandbox-<версия>-macos-arm64.zip` и `.dmg` и пишет контрольные суммы.
+Для Intel-сборки используйте `--target x86_64-apple-darwin` (предварительно
+`rustup target add x86_64-apple-darwin`).
+
+Для подписи и нотаризации можно задать `MACOS_SIGN_IDENTITY` и
+`MACOS_NOTARY_PROFILE` либо `MACOS_NOTARY_APPLE_ID`, `MACOS_NOTARY_TEAM_ID`,
+`MACOS_NOTARY_PASSWORD`.
+
+## Релиз
+
+Пуш тега `vX.Y.Z` запускает `.github/workflows/release.yml`: тесты, сборка для
+`arm64` и `x64`, публикация DMG, ZIP и `SHA256SUMS.txt` в GitHub Release. Версия
+тега должна совпадать с `[workspace.package].version` в `Cargo.toml`.
+
+```bash
+scripts/release.sh --bump minor   # поднять версию, закоммитить, поставить тег и запушить
+scripts/release.sh                # если версия уже закоммичена — поставить тег и запушить
+```
+
+Для подписи в CI добавьте secrets `MACOS_CERTIFICATE` (base64 от `.p12`),
+`MACOS_CERTIFICATE_PASSWORD`, `MACOS_SIGN_IDENTITY`, `MACOS_KEYCHAIN_PASSWORD`, а
+для нотаризации — `APPLE_ID`, `APPLE_TEAM_ID`, `APPLE_APP_PASSWORD`. Без них
+собирается ad-hoc-подписанный бандл.
+
 ## Тесты
 
 ```bash

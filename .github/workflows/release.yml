@@ -1,0 +1,209 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Тег релиза (должен существовать, например v2.3.0)"
+        required: true
+      draft:
+        description: "Создать черновик релиза"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    name: Тесты
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+      - name: Установить Rust
+        shell: bash
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: test
+      - run: cargo test --locked --workspace
+
+  build:
+    name: macOS ${{ matrix.arch }}
+    needs: test
+    runs-on: macos-14
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            arch: arm64
+          - target: x86_64-apple-darwin
+            arch: x64
+    env:
+      HAS_SIGNING: ${{ secrets.MACOS_CERTIFICATE != '' }}
+      SIGNING_KEYCHAIN: ${{ runner.temp }}/signing.keychain-db
+      SIGNING_KEYCHAIN_PASSWORD: ${{ secrets.MACOS_KEYCHAIN_PASSWORD || 'ocbox-signing' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+
+      - name: Проверить версию
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(awk '
+            /^\[workspace\.package\]/ { in_section = 1; next }
+            /^\[/ { in_section = 0 }
+            in_section && /^version[[:space:]]*=/ {
+              sub(/^[^=]*=[[:space:]]*"/, "")
+              sub(/".*$/, "")
+              print
+              exit
+            }
+          ' Cargo.toml)
+          tag="${{ github.event.inputs.tag || github.ref_name }}"
+          if [[ "$tag" != "v$version" ]]; then
+            echo "::error::Тег $tag не совпадает с версией в Cargo.toml (v$version)"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Установить Rust и target
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup show active-toolchain || rustup toolchain install
+          rustup target add ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Импортировать сертификат подписи
+        if: env.HAS_SIGNING == 'true'
+        shell: bash
+        env:
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          KEYCHAIN="$SIGNING_KEYCHAIN"
+          if [[ -f "$KEYCHAIN" ]]; then
+            security delete-keychain "$KEYCHAIN" || true
+          fi
+          security create-keychain -p "$SIGNING_KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$SIGNING_KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          echo "$MACOS_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          security import "$RUNNER_TEMP/certificate.p12" \
+            -P "$MACOS_CERTIFICATE_PASSWORD" \
+            -A -t cert -f pkcs12 -k "$KEYCHAIN"
+          rm -f "$RUNNER_TEMP/certificate.p12"
+          security set-key-partition-list \
+            -S apple-tool:,apple: -k "$SIGNING_KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security list-keychains -d user -s "$KEYCHAIN" \
+            $(security list-keychains -d user | tr -d '"')
+
+      - name: Собрать DMG и ZIP
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+          MACOS_NOTARY_APPLE_ID: ${{ secrets.APPLE_ID }}
+          MACOS_NOTARY_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          MACOS_NOTARY_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          scripts/package-macos.sh \
+            --target "${{ matrix.target }}" \
+            --out-dir dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-${{ matrix.arch }}
+          path: |
+            dist/*.zip
+            dist/*.dmg
+            dist/SHA256SUMS-macos-${{ matrix.arch }}.txt
+          if-no-files-found: error
+
+  release:
+    name: Публикация релиза
+    needs: [test, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          pattern: macos-*
+          merge-multiple: true
+
+      - name: Собрать контрольные суммы
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd dist
+          cat SHA256SUMS-macos-*.txt > SHA256SUMS.txt
+          rm -f SHA256SUMS-macos-*.txt
+          cat SHA256SUMS.txt
+
+      - name: Заметки релиза
+        shell: bash
+        env:
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          cat > release-notes.md <<EOF
+          ## OpenCode Sandbox ${TAG}
+
+          Сборки для macOS. Выберите файл под свой процессор:
+
+          | Процессор | DMG | ZIP |
+          | --- | --- | --- |
+          | Apple Silicon (M1–M4) | \`OpenCode-Sandbox-${TAG#v}-macos-arm64.dmg\` | \`OpenCode-Sandbox-${TAG#v}-macos-arm64.zip\` |
+          | Intel | \`OpenCode-Sandbox-${TAG#v}-macos-x64.dmg\` | \`OpenCode-Sandbox-${TAG#v}-macos-x64.zip\` |
+
+          ### Установка
+
+          1. Скачайте DMG (или ZIP) для своего Mac.
+          2. Откройте образ и перетащите «OpenCode Sandbox» в «Программы».
+          3. Если сборка не подписана сертификатом Apple, при первом запуске
+             щёлкните по приложению правой кнопкой → «Открыть» либо выполните:
+
+             \`\`\`bash
+             xattr -dr com.apple.quarantine "/Applications/OpenCode Sandbox.app"
+             \`\`\`
+
+          4. Для работы нужен Docker Desktop с командой \`docker compose\`.
+
+          Контрольные суммы файлов — в \`SHA256SUMS.txt\`.
+          EOF
+          cat release-notes.md
+
+      - name: Опубликовать релиз
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.inputs.tag || github.ref_name }}
+          target_commitish: ${{ github.sha }}
+          name: OpenCode Sandbox ${{ github.event.inputs.tag || github.ref_name }}
+          body_path: release-notes.md
+          draft: ${{ github.event.inputs.draft == 'true' }}
+          prerelease: false
+          files: |
+            dist/*.dmg
+            dist/*.zip
+            dist/SHA256SUMS.txt
+          fail_on_unmatched_files: true
