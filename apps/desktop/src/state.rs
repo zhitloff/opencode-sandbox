@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use ocbox_core::{
-    ContainerStatus, DockerService, EnvDocument, EnvEntry, FileIo, LocationVm, Model,
+    AppSettings, ContainerStatus, DockerService, EnvDocument, EnvEntry, FileIo, LocationVm, Model,
     NginxDocument, OpencodeDocument, Permission, ProjectLayout, Provider, PsResult, ServerVm,
 };
 use rune::{AppHandle, TextEdit, Tx};
@@ -98,6 +98,8 @@ pub struct State {
     pub proxy: ProxyPage,
     pub env: EnvPage,
     pub docker: DockerPage,
+    /// Пользовательские настройки приложения (не проекта): недавние каталоги.
+    pub settings: AppSettings,
     pub toast: Option<Toast>,
     /// Отмена несохранённых правок ждёт подтверждения в модальном окне.
     pub pending_discard: bool,
@@ -121,6 +123,7 @@ impl State {
             proxy: ProxyPage::default(),
             env: EnvPage::default(),
             docker: DockerPage::default(),
+            settings: AppSettings::load(),
             toast: None,
             pending_discard: false,
         };
@@ -217,6 +220,7 @@ impl State {
     pub fn save_all(&mut self) {
         let mut saved = Vec::new();
         let mut errors = Vec::new();
+        let mut warnings = Vec::new();
         if self.models.dirty {
             match self.models.save() {
                 Ok(()) => saved.push("opencode.json"),
@@ -231,7 +235,12 @@ impl State {
         }
         if self.env.dirty {
             match self.env.save() {
-                Ok(()) => saved.push(".env"),
+                Ok(()) => {
+                    saved.push(".env");
+                    if let Err(error) = self.remember_workspace() {
+                        warnings.push(error);
+                    }
+                }
                 Err(error) => errors.push(error),
             }
         }
@@ -239,9 +248,30 @@ impl State {
             self.set_toast(errors.join(" · "), false);
         } else if saved.is_empty() {
             self.set_toast("Изменений нет", true);
-        } else {
+        } else if warnings.is_empty() {
             self.set_toast(format!("Сохранено: {}", saved.join(", ")), true);
+        } else {
+            let mut message = format!("Сохранено: {}", saved.join(", "));
+            for warning in warnings {
+                message.push_str(" · ");
+                message.push_str(&warning);
+            }
+            self.set_toast(message, false);
         }
+    }
+
+    /// Запоминает текущий WORKSPACE в настройках приложения, чтобы каталог
+    /// можно было выбрать снова. Вызывается после успешного сохранения `.env`.
+    fn remember_workspace(&mut self) -> Result<(), String> {
+        let Some(path) = self.workspace_path() else {
+            return Ok(());
+        };
+        if !self.settings.remember(&path) {
+            return Ok(());
+        }
+        self.settings
+            .save()
+            .map_err(|error| format!("каталог не запомнен: {error}"))
     }
 
     pub fn workspace_path(&self) -> Option<PathBuf> {
@@ -1790,5 +1820,46 @@ mod tests {
         assert!(text.contains("WORKSPACE=\"/tmp/my project\""));
         assert!(text.contains("# Каталог кода, который монтируется в /workspace."));
         assert!(text.contains("OPENCODE_CONFIG="));
+    }
+
+    #[test]
+    fn saving_env_remembers_workspace_in_settings() {
+        let layout = temp_layout();
+        std::fs::write(layout.env_file(), "WORKSPACE=\n").unwrap();
+        let settings_path = std::env::temp_dir().join(format!(
+            "ocbox-state-settings-{}-{}.json",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let mut state = State {
+            dark: true,
+            section: Section::Env,
+            layout: Some(layout.clone()),
+            project_label: String::new(),
+            handle: None,
+            models: ModelsPage::default(),
+            proxy: ProxyPage::default(),
+            env: EnvPage::default(),
+            docker: DockerPage::default(),
+            settings: AppSettings::load_from(&settings_path),
+            toast: None,
+            pending_discard: false,
+        };
+        state.env.load(&layout);
+        state.env.workspace = form_text("/tmp/chosen project");
+        state.env.dirty = true;
+
+        state.save_all();
+
+        assert_eq!(
+            state.settings.recent_workspaces(),
+            [PathBuf::from("/tmp/chosen project")]
+        );
+        let reloaded = AppSettings::load_from(&settings_path);
+        assert_eq!(
+            reloaded.recent_workspaces(),
+            state.settings.recent_workspaces(),
+            "недавние каталоги переживают перезапуск приложения"
+        );
     }
 }

@@ -84,7 +84,7 @@ fn workspace_card(s: &State, t: Theme) -> El {
     } else {
         pill(t, "Каталог не найден", danger())
     };
-    card(t)
+    let mut card = card(t)
         .child(
             row()
                 .w_full()
@@ -162,33 +162,100 @@ fn workspace_card(s: &State, t: Theme) -> El {
                         .min_w(0.0)
                         .truncate(),
                 ),
-        )
-        .child(
-            row()
-                .w_full()
-                .gap(10.0)
-                .center_y()
-                .padding(10.0)
-                .radius(8.0)
-                .fill(t.control_track)
-                .child(
-                    text(if exists { "●" } else { "○" })
-                        .font(MONO)
-                        .color(if exists { good() } else { danger() }),
-                )
-                .child(path_text(t, &path))
-                .child(
-                    text(if exists {
-                        "Путь существует и будет смонтирован в контейнер."
-                    } else {
-                        "Каталог создаётся при запуске, но лучше указать существующий проект."
-                    })
+        );
+    if let Some(recent) = recent_workspaces(s, t) {
+        card = card.child(recent);
+    }
+    card.child(
+        row()
+            .w_full()
+            .gap(10.0)
+            .center_y()
+            .padding(10.0)
+            .radius(8.0)
+            .fill(t.control_track)
+            .child(
+                text(if exists { "●" } else { "○" })
+                    .font(MONO)
+                    .color(if exists { good() } else { danger() }),
+            )
+            .child(path_text(t, &path))
+            .child(
+                text(if exists {
+                    "Путь существует и будет смонтирован в контейнер."
+                } else {
+                    "Каталог создаётся при запуске, но лучше указать существующий проект."
+                })
+                .font(TINY)
+                .color(t.text_secondary)
+                .shrink()
+                .wrap(),
+            ),
+    )
+}
+
+/// Список каталогов, выбранных ранее: нажатие подставляет путь в поле.
+fn recent_workspaces(s: &State, t: Theme) -> Option<El> {
+    let current = s.workspace_path();
+    let entries: Vec<_> = s
+        .settings
+        .recent_workspaces()
+        .iter()
+        .filter(|path| current.as_deref() != Some(path.as_path()))
+        .collect();
+    if entries.is_empty() {
+        return None;
+    }
+
+    let mut list = col().w_full().gap(6.0).child(
+        row()
+            .w_full()
+            .justify_between()
+            .center_y()
+            .child(
+                text("Ранее выбранные каталоги".to_string())
                     .font(TINY)
-                    .color(t.text_secondary)
-                    .shrink()
-                    .wrap(),
-                ),
-        )
+                    .color(t.text_secondary),
+            )
+            .child(
+                text("Нажмите, чтобы подставить путь".to_string())
+                    .font(TINY)
+                    .color(t.text_secondary.alpha(0.7)),
+            ),
+    );
+    for path in entries {
+        let label = short_path(path);
+        let target = path.clone();
+        let item = row()
+            .w_full()
+            .gap(10.0)
+            .center_y()
+            .padding(8.0)
+            .radius(7.0)
+            .fill(t.control_track)
+            .hover_fill(t.hover)
+            .press_fill(t.press)
+            .focusable(true)
+            .role("button")
+            .label(label.clone())
+            .child(
+                text("○".to_string())
+                    .font(MONO)
+                    .color(t.text_secondary.alpha(0.5)),
+            )
+            .child(
+                text(label)
+                    .font(MONO_SMALL)
+                    .color(t.text)
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .truncate_middle(),
+            )
+            .child(text("Выбрать".to_string()).font(TINY).color(accent()))
+            .on_press(move |s: &mut State| s.env.set_workspace(&target));
+        list = list.child(item);
+    }
+    Some(list)
 }
 
 fn variables(s: &State, t: Theme) -> El {
