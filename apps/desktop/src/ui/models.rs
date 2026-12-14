@@ -155,7 +155,7 @@ fn free_models_toggle(s: &State, t: Theme) -> El {
                         .color(t.text_secondary),
                 )
                 .child(
-                    text("после пересоздания контейнера".to_string())
+                    text("после перезапуска opencode".to_string())
                         .font(TINY)
                         .color(t.text_secondary.alpha(0.7)),
                 ),
@@ -177,9 +177,9 @@ fn free_models_toggle(s: &State, t: Theme) -> El {
                         });
                         s.set_toast(
                             if visible {
-                                "Бесплатные модели OpenCode включены — пересоздайте opencode в разделе Docker"
+                                "Бесплатные модели OpenCode включены — перезапустите opencode в разделе Docker"
                             } else {
-                                "Бесплатные модели OpenCode скрыты — пересоздайте opencode в разделе Docker"
+                                "Бесплатные модели OpenCode скрыты — перезапустите opencode в разделе Docker"
                             },
                             true,
                         )

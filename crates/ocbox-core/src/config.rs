@@ -117,7 +117,121 @@ fn ensure_templates(root: &Path) -> Result<(), ConfigError> {
             write_template(&target, template)?;
         }
     }
+    ensure_free_models_env(root)?;
     Ok(())
+}
+
+const FREE_MODELS_KEY: &str = "OPENCODE_DISABLE_FREE_MODELS";
+
+/// Добавляет в существующий `docker-compose.yml` проброс
+/// `OPENCODE_DISABLE_FREE_MODELS` из `.env` в контейнер opencode.
+///
+/// Файлы старых установок не перезаписываются шаблонами, иначе пропали бы
+/// правки пользователя. Без этой строки переключатель бесплатных моделей
+/// пишет `.env`, но контейнер переменную не получает и модели не появляются.
+fn ensure_free_models_env(root: &Path) -> Result<(), ConfigError> {
+    let path = root.join("docker-compose.yml");
+    let text = FileIo::read(&path)?;
+    if let Some(patched) = add_free_models_env(&text) {
+        FileIo::write(&path, &patched)?;
+    }
+    Ok(())
+}
+
+fn add_free_models_env(text: &str) -> Option<String> {
+    if text.contains(FREE_MODELS_KEY) {
+        return None;
+    }
+    let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let trailing_newline = text.ends_with('\n');
+    let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+
+    let indent_of = |line: &str| line.len() - line.trim_start_matches(' ').len();
+    let is_comment_or_blank = |line: &str| {
+        let trimmed = line.trim();
+        trimmed.is_empty() || trimmed.starts_with('#')
+    };
+
+    let start = lines.iter().position(|line| {
+        let trimmed = line.trim_start();
+        indent_of(line) == 2
+            && trimmed.strip_prefix("opencode:").is_some_and(|rest| {
+                rest.is_empty() || rest.starts_with(' ') || rest.starts_with('#')
+            })
+    })?;
+
+    let mut end = lines.len();
+    for (index, line) in lines.iter().enumerate().skip(start + 1) {
+        if !is_comment_or_blank(line) && indent_of(line) <= 2 {
+            end = index;
+            break;
+        }
+    }
+
+    let environment = (start + 1..end).find(|&index| {
+        let line = lines[index].as_str();
+        indent_of(line) == 4
+            && line
+                .trim_start()
+                .strip_prefix("environment:")
+                .is_some_and(|rest| {
+                    let rest = rest.trim();
+                    rest.is_empty() || rest.starts_with('#')
+                })
+    });
+
+    if let Some(environment) = environment {
+        let mut block_end = end;
+        for (index, line) in lines.iter().enumerate().skip(environment + 1) {
+            if index >= end {
+                break;
+            }
+            if !is_comment_or_blank(line) && indent_of(line) <= 4 {
+                block_end = index;
+                break;
+            }
+        }
+        let last_child = (environment + 1..block_end)
+            .rev()
+            .find(|&index| !is_comment_or_blank(&lines[index]));
+        let list_style =
+            (environment + 1..block_end).any(|index| lines[index].trim_start().starts_with("- "));
+        let entry = if list_style {
+            format!("      - {FREE_MODELS_KEY}=${{{FREE_MODELS_KEY}:-1}}")
+        } else {
+            format!("      {FREE_MODELS_KEY}: \"${{{FREE_MODELS_KEY}:-1}}\"")
+        };
+        let insert_at = last_child.map_or(environment + 1, |index| index + 1);
+        lines.insert(insert_at, entry);
+    } else {
+        let insert_at = (start + 1..end)
+            .find(|&index| {
+                let line = lines[index].as_str();
+                indent_of(line) == 4 && line.trim_start().starts_with("volumes:")
+            })
+            .or_else(|| {
+                (start + 1..end).find_map(|index| {
+                    let line = lines[index].as_str();
+                    (indent_of(line) == 4 && line.trim_start().starts_with("command:"))
+                        .then_some(index + 1)
+                })
+            })
+            .unwrap_or(end);
+        let block = [
+            "    environment:".to_string(),
+            "      # Скрываем бесплатные модели, которые OpenCode предоставляет сам.".into(),
+            "      # Чтобы вернуть их в список, укажите OPENCODE_DISABLE_FREE_MODELS=0 в .env."
+                .into(),
+            format!("      {FREE_MODELS_KEY}: \"${{{FREE_MODELS_KEY}:-1}}\""),
+        ];
+        lines.splice(insert_at..insert_at, block);
+    }
+
+    let mut rendered = lines.join(newline);
+    if trailing_newline {
+        rendered.push_str(newline);
+    }
+    Some(rendered)
 }
 
 fn ensure_env(root: &Path) -> Result<(), ConfigError> {
@@ -564,6 +678,94 @@ mod tests {
                 .unwrap()
                 .as_nanos()
         ))
+    }
+
+    #[test]
+    fn adds_free_models_env_to_old_compose_without_environment() {
+        let old = "services:\n  opencode:\n    image: opencode-dev:latest\n    command: serve\n    volumes:\n      - \"./workspace:/workspace\"\n  proxy:\n    image: nginx:alpine\n";
+        let patched = add_free_models_env(old).expect("старый compose должен обновиться");
+        assert!(patched.contains("    environment:\n"));
+        assert!(patched.contains(
+            "      OPENCODE_DISABLE_FREE_MODELS: \"${OPENCODE_DISABLE_FREE_MODELS:-1}\""
+        ));
+        assert!(
+            patched.find("environment:").unwrap() < patched.find("volumes:").unwrap(),
+            "блок environment остаётся внутри opencode перед volumes"
+        );
+        assert!(patched.contains("  proxy:\n    image: nginx:alpine"));
+        assert_eq!(
+            add_free_models_env(&patched),
+            None,
+            "повторно не дублируется"
+        );
+    }
+
+    #[test]
+    fn adds_free_models_env_to_existing_environment_mapping() {
+        let old = "services:\n  opencode:\n    image: opencode-dev:latest\n    environment:\n      FOO: bar\n    volumes:\n      - \"./workspace:/workspace\"\n";
+        let patched = add_free_models_env(old).unwrap();
+        assert!(patched.contains("      FOO: bar\n"));
+        assert!(patched.contains(
+            "      FOO: bar\n      OPENCODE_DISABLE_FREE_MODELS: \"${OPENCODE_DISABLE_FREE_MODELS:-1}\"\n    volumes:"
+        ));
+    }
+
+    #[test]
+    fn adds_free_models_env_to_existing_environment_list() {
+        let old = "services:\n  opencode:\n    image: opencode-dev:latest\n    environment:\n      - FOO=bar\n    volumes:\n      - \"./workspace:/workspace\"\n";
+        let patched = add_free_models_env(old).unwrap();
+        assert!(patched.contains(
+            "      - FOO=bar\n      - OPENCODE_DISABLE_FREE_MODELS=${OPENCODE_DISABLE_FREE_MODELS:-1}\n    volumes:"
+        ));
+    }
+
+    #[test]
+    fn free_models_env_patch_keeps_custom_compose_untouched() {
+        assert_eq!(add_free_models_env("custom compose\n"), None);
+        let custom = "services:\n  other:\n    image: nginx\n";
+        assert_eq!(add_free_models_env(custom), None);
+    }
+
+    #[test]
+    fn ensure_ready_upgrades_compose_from_previous_version() {
+        let dir = temp_dir("compose-upgrade");
+        let layout = ProjectLayout::new(dir.clone());
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            layout.env_file(),
+            format!(
+                "WORKSPACE={}\nOPENCODE_CONFIG={}\nOPENCODE_DATA={}\n",
+                dir.join("workspace").display(),
+                dir.join("config").display(),
+                dir.join("data").display(),
+            ),
+        )
+        .unwrap();
+        let old = "services:\n  opencode:\n    image: opencode-dev:latest\n    command: serve --hostname 0.0.0.0 --port 4096\n    volumes:\n      - \"./workspace:/workspace\"\n";
+        std::fs::write(dir.join("docker-compose.yml"), old).unwrap();
+
+        layout.ensure_ready().unwrap();
+        let text = FileIo::read(&dir.join("docker-compose.yml")).unwrap();
+        assert!(
+            text.contains("OPENCODE_DISABLE_FREE_MODELS: \"${OPENCODE_DISABLE_FREE_MODELS:-1}\"")
+        );
+        assert!(
+            text.contains("- \"./workspace:/workspace\""),
+            "правки сохраняются"
+        );
+        layout.ensure_ready().unwrap();
+        let text = FileIo::read(&dir.join("docker-compose.yml")).unwrap();
+        assert_eq!(
+            text.lines()
+                .filter(|line| {
+                    line.contains("OPENCODE_DISABLE_FREE_MODELS:")
+                        || line.contains("- OPENCODE_DISABLE_FREE_MODELS=")
+                })
+                .count(),
+            1,
+            "повторный запуск не добавляет дублей"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -187,8 +187,11 @@ impl DockerService {
         self.run_compose(&["down"], 600)
     }
 
+    /// Пересоздаёт opencode, а не делает обычный `restart`: только так
+    /// применяются переменные окружения из `.env` (в том числе переключатель
+    /// бесплатных моделей) и правки `docker-compose.yml`.
     pub fn restart_opencode(&self) -> CommandResult {
-        self.run_compose(&["restart", "opencode"], 600)
+        self.recreate_opencode()
     }
 
     /// Пересоздаёт контейнер opencode, чтобы применились переменные окружения
@@ -201,8 +204,10 @@ impl DockerService {
         self.run_compose(&["restart", "proxy"], 600)
     }
 
+    /// Перезапускает окружение с пересозданием контейнеров, чтобы `.env` и
+    /// `docker-compose.yml` применились без ручного «Пересоздать opencode».
     pub fn restart_all(&self) -> CommandResult {
-        self.run_compose(&["restart"], 600)
+        self.run_compose(&["up", "-d", "--force-recreate"], 600)
     }
 
     pub fn check_compose_config(&self) -> CommandResult {
