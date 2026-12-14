@@ -103,6 +103,8 @@ pub struct State {
     pub toast: Option<Toast>,
     /// Отмена несохранённых правок ждёт подтверждения в модальном окне.
     pub pending_discard: bool,
+    /// Удаление каталога из списка ранее выбранных ждёт подтверждения.
+    pub pending_forget_workspace: Option<usize>,
 }
 
 impl Default for State {
@@ -126,6 +128,7 @@ impl State {
             settings: AppSettings::load(),
             toast: None,
             pending_discard: false,
+            pending_forget_workspace: None,
         };
         state.load_all(true);
         state
@@ -272,6 +275,13 @@ impl State {
         self.settings
             .save()
             .map_err(|error| format!("каталог не запомнен: {error}"))
+    }
+
+    /// Подтверждает удаление каталога из окна «Убрать каталог?».
+    pub fn confirm_forget_recent_workspace(&mut self) {
+        if let Some(index) = self.pending_forget_workspace.take() {
+            self.forget_recent_workspace(index);
+        }
     }
 
     /// Убирает каталог из списка ранее выбранных и сохраняет настройки.
@@ -1820,6 +1830,7 @@ mod tests {
             settings: AppSettings::load_from(&settings_path),
             toast: None,
             pending_discard: false,
+            pending_forget_workspace: None,
         };
         state.env.load(&layout);
         state.env.workspace = form_text("/tmp/chosen project");

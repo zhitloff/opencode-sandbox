@@ -60,6 +60,9 @@ pub fn view(s: &State, _cx: &mut Cx<State>) -> El {
     if let Some(dialog) = proxy::delete_dialog(s, t) {
         root = root.child(dialog);
     }
+    if let Some(dialog) = env::forget_dialog(s, t) {
+        root = root.child(dialog);
+    }
     if let Some(dialog) = discard_dialog(s, t) {
         root = root.child(dialog);
     }

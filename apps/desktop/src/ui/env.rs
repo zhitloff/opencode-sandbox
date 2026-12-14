@@ -256,6 +256,43 @@ fn recent_row(t: Theme, index: usize, path: &std::path::Path) -> El {
             ButtonKind::Ghost,
             true,
             t,
-            move |s: &mut State| s.forget_recent_workspace(index),
+            move |s: &mut State| s.pending_forget_workspace = Some(index),
         ))
+}
+
+/// Окно подтверждения: убрать каталог из списка ранее выбранных.
+pub fn forget_dialog(s: &State, t: Theme) -> Option<El> {
+    let index = s.pending_forget_workspace?;
+    let path = s.settings.recent_workspaces().get(index)?;
+    let label = short_path(path);
+    let message = format!(
+        "Каталог «{label}» пропадёт из списка ранее выбранных. Сам каталог на диске и путь WORKSPACE не изменятся."
+    );
+    Some(dialog(
+        t,
+        "recent-delete-dialog",
+        "Убрать каталог из списка?",
+        &message,
+        [
+            button(
+                "Отмена",
+                ButtonKind::Secondary,
+                true,
+                t,
+                |s: &mut State| {
+                    s.pending_forget_workspace = None;
+                },
+            ),
+            button(
+                "Удалить",
+                ButtonKind::Danger,
+                true,
+                t,
+                |s: &mut State| {
+                    s.confirm_forget_recent_workspace();
+                },
+            ),
+        ],
+        |s: &mut State| s.pending_forget_workspace = None,
+    ))
 }

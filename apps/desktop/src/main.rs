@@ -659,12 +659,37 @@ mod tests {
 
         rt.click_by_role_in("recent-0", "button", "Удалить");
         rt.frame(0.0);
+        assert_eq!(
+            rt.state.pending_forget_workspace,
+            Some(0),
+            "«Удалить» сначала спрашивает подтверждение"
+        );
+        assert_eq!(
+            rt.state.settings.recent_workspaces().len(),
+            2,
+            "до подтверждения каталог остаётся в списке"
+        );
+
+        rt.click_by_role_in("recent-delete-dialog", "button", "Отмена");
+        rt.frame(0.0);
+        assert!(rt.state.pending_forget_workspace.is_none());
+        assert_eq!(
+            rt.state.settings.recent_workspaces().len(),
+            2,
+            "«Отмена» ничего не удаляет"
+        );
+
+        rt.click_by_role_in("recent-0", "button", "Удалить");
+        rt.frame(0.0);
+        rt.click_by_role_in("recent-delete-dialog", "button", "Удалить");
+        rt.frame(0.0);
 
         assert_eq!(
             rt.state.settings.recent_workspaces(),
             [std::path::PathBuf::from("/tmp/previous/project")],
-            "«Удалить» убирает только выбранную строку"
+            "подтверждение убирает только выбранную строку"
         );
+        assert!(rt.state.pending_forget_workspace.is_none());
         assert_eq!(
             rt.state.env.workspace.text, "/tmp/current-project",
             "удаление из списка не меняет выбранный каталог"
