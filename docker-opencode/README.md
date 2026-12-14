@@ -19,7 +19,7 @@ registry. Чтобы проверить версию и пересобрать, 
    `WORKSPACE=~/.opencode-sandbox/workspace` (встроенный пустой каталог).
    Можно указать абсолютный путь до своего проекта.
 2. Конфигурация и данные opencode хранятся на диске хоста (а не в контейнере):
-   `OPENCODE_CONFIG` → `~/.opencode-sandbox/opencode-config` (auth.json, настройки),
+   `OPENCODE_CONFIG` → `~/.opencode-sandbox/opencode-config` (opencode.json, auth.json, настройки),
    `OPENCODE_DATA` → `~/.opencode-sandbox/opencode-data` (база opencode.db и логи).
    Каталоги создаются приложением автоматически и переживают пересоздание контейнера.
 3. Запускаем LM Studio или Olama. В их настройках есть запуск web-сервиса для запросов к моделям, как правило адрес будет http://127.0.0.1:1234

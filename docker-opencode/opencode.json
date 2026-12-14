@@ -8,34 +8,6 @@
         "baseURL": "http://proxy:1234/v1"
       },
       "models": {}
-    },
-    "mtplx": {
-      "name": "MTPLX",
-      "package": "@opencode/ai/providers/openai-compatible",
-      "settings": {
-        "baseURL": "http://proxy:8000/v1"
-      },
-      "models": {
-        "mtplx-bonsai-2-27b-optimized-speed": {
-          "name": "mtplx-bonsai-2-27b-optimized-speed"
-        },
-        "mtplx-mimo-v26-qwen-9b-optimized-speed": {
-          "name": "mtplx-mimo-v26-qwen-9b-optimized-speed"
-        }
-      }
-    },
-    "BigMoeOnEdge": {
-      "name": "BigMoeOnEdge",
-      "package": "@opencode/ai/providers/openai-compatible",
-      "settings": {
-        "baseURL": "http://proxy:8001/v1"
-      },
-      "models": {
-        "Qwen3.5-4B-3D-Coder-Q4_K_M.gguf": {
-          "name": "Qwen3.5-4B-3D-Coder-Q4_K_M.gguf",
-          "modelID": "Qwen3.5-4B-3D-Coder-Q4_K_M.gguf"
-        }
-      }
     }
   },
   "permissions": [

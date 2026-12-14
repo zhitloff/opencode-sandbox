@@ -72,6 +72,8 @@ cargo run -p opencode-sandbox
 Первый запуск создаёт `docker-opencode/.env` из `.env.example` и подставляет
 `WORKSPACE=~/.opencode-sandbox/workspace`. Каталоги конфигурации и данных
 opencode (`OPENCODE_CONFIG`, `OPENCODE_DATA`) тоже создаются автоматически.
+`opencode.json` приложения лежит в `~/.opencode-sandbox/opencode-config/` и при
+первом запуске создаётся из шаблона `docker-opencode/opencode.json`.
 
 ## Тесты
 

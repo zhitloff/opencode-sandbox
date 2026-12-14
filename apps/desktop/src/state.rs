@@ -1562,7 +1562,18 @@ mod tests {
         ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        ProjectLayout::new(dir)
+        let layout = ProjectLayout::new(dir.clone());
+        std::fs::write(
+            layout.env_file(),
+            format!(
+                "WORKSPACE={}\nOPENCODE_CONFIG={}\nOPENCODE_DATA={}\n",
+                dir.join("workspace").display(),
+                dir.join("opencode-config").display(),
+                dir.join("opencode-data").display(),
+            ),
+        )
+        .unwrap();
+        layout
     }
 
     #[test]
@@ -1644,7 +1655,7 @@ mod tests {
   "permissions": []
 }
 "#;
-        std::fs::write(layout.opencode_json(), json).unwrap();
+        FileIo::write(&layout.opencode_json(), json).unwrap();
         let mut page = ModelsPage::default();
         page.load(&layout);
         page.providers[0].base_url = form_text("http://p:2/v1");

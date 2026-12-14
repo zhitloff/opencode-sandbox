@@ -186,7 +186,33 @@ impl ProjectLayout {
         }
         self.prepare_default_workspace(&env)?;
         self.prepare_default_storage(&env)?;
+        self.ensure_opencode_json()?;
         Ok(())
+    }
+
+    /// Creates `opencode.json` in the opencode config directory from the
+    /// project template on first launch, and never overwrites existing config.
+    fn ensure_opencode_json(&self) -> Result<(), ConfigError> {
+        let target = self.opencode_json();
+        if target.exists() {
+            return Ok(());
+        }
+        let template = self.root.join("opencode.json");
+        let bytes = if template.is_file() {
+            std::fs::read(&template).map_err(|e| {
+                ConfigError::new(format!(
+                    "Не удалось прочитать шаблон {}: {e}",
+                    template.display()
+                ))
+            })?
+        } else {
+            templates()
+                .iter()
+                .find(|item| item.name == "opencode.json")
+                .map(|item| item.bytes.to_vec())
+                .unwrap_or_default()
+        };
+        write_bytes(&target, &bytes)
     }
 
     /// Fills in the default workspace when `.env` has an empty or legacy value.
@@ -247,8 +273,21 @@ impl ProjectLayout {
         self.root.join("nginx-proxy.conf")
     }
 
+    /// Host directory mounted as opencode config: `OPENCODE_CONFIG` from
+    /// `.env`, or `~/.opencode-sandbox/opencode-config` by default.
+    pub fn opencode_config_dir(&self) -> PathBuf {
+        if let Ok(text) = FileIo::read(&self.env_file()) {
+            let document = EnvDocument::parse(&text);
+            let raw = document.value(OPENCODE_CONFIG_KEY).unwrap_or("");
+            if let Some(path) = self.resolve_path_value(raw) {
+                return path;
+            }
+        }
+        default_opencode_config_dir()
+    }
+
     pub fn opencode_json(&self) -> PathBuf {
-        self.root.join("opencode.json")
+        self.opencode_config_dir().join("opencode.json")
     }
 
     pub fn env_file(&self) -> PathBuf {
@@ -296,6 +335,10 @@ impl ProjectLayout {
     /// Expands `WORKSPACE` to a path on disk. Relative paths are resolved from
     /// the docker project root, exactly as docker compose understands them.
     pub fn resolve_workspace(&self, raw_value: &str) -> Option<PathBuf> {
+        self.resolve_path_value(raw_value)
+    }
+
+    fn resolve_path_value(&self, raw_value: &str) -> Option<PathBuf> {
         let mut value = raw_value.trim();
         if value.is_empty() {
             return None;
@@ -441,5 +484,48 @@ mod tests {
     fn templates_cover_every_expected_file() {
         let names: Vec<&str> = templates().iter().map(|template| template.name).collect();
         assert_eq!(names, TEMPLATE_FILES);
+    }
+
+    #[test]
+    fn ensure_ready_seeds_opencode_json_once() {
+        let dir = std::env::temp_dir().join(format!(
+            "ocbox-config-seed-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let layout = ProjectLayout::new(dir.clone());
+        std::fs::create_dir_all(&dir).unwrap();
+        let config_dir = dir.join("custom-config");
+        std::fs::write(
+            layout.env_file(),
+            format!(
+                "WORKSPACE={}\nOPENCODE_CONFIG={}\nOPENCODE_DATA={}\n",
+                dir.join("workspace").display(),
+                config_dir.display(),
+                dir.join("data").display(),
+            ),
+        )
+        .unwrap();
+
+        layout.ensure_ready().unwrap();
+        assert_eq!(layout.opencode_json(), config_dir.join("opencode.json"));
+        let seeded = FileIo::read(&layout.opencode_json()).unwrap();
+        assert_eq!(
+            seeded,
+            include_str!("../../../docker-opencode/opencode.json"),
+            "конфиг создаётся из шаблона"
+        );
+
+        std::fs::write(layout.opencode_json(), "{\"custom\": true}\n").unwrap();
+        layout.ensure_ready().unwrap();
+        assert_eq!(
+            FileIo::read(&layout.opencode_json()).unwrap(),
+            "{\"custom\": true}\n",
+            "существующий конфиг не перезаписывается"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
