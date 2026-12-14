@@ -293,11 +293,14 @@ pub fn view(s: &State, t: Theme) -> El {
             ),
         ));
 
-    col()
-        .w_full()
-        .gap(16.0)
-        .padding(24.0)
-        .child(hero)
+    let mut page = col().w_full().gap(16.0).padding(24.0);
+    if s.env.free_models_visible() {
+        page = page.child(warning_row(
+            t,
+            "ВНИМАНИЕ! Разрешён доступ к бесплатным моделям opencode",
+        ));
+    }
+    page.child(hero)
         .child(
             row()
                 .w_full()
