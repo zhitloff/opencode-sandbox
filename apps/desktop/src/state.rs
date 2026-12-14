@@ -1463,6 +1463,32 @@ impl EnvPage {
         });
         self.dirty = true;
     }
+
+    /// Оставляет в поле WORKSPACE путь, выбранный пользователем.
+    pub fn set_workspace(&mut self, path: &std::path::Path) {
+        self.workspace = form_text(&path.to_string_lossy());
+        self.dirty = true;
+    }
+
+    /// Возвращает WORKSPACE к каталогу по умолчанию
+    /// (`~/.opencode-sandbox/workspace`, см. `ocbox_core::config`).
+    ///
+    /// Каталог создаётся сразу: иначе после сброса статус показывал бы «не найден»,
+    /// хотя выбрать этот путь — всегда рабочий вариант.
+    pub fn reset_workspace(&mut self) -> Result<(), String> {
+        let path = ocbox_core::config::default_workspace_dir();
+        std::fs::create_dir_all(&path).map_err(|error| {
+            format!("Не удалось создать {}: {error}", short_path(&path))
+        })?;
+        self.set_workspace(&path);
+        Ok(())
+    }
+
+    /// Уже выбран каталог по умолчанию — кнопку сброса можно не показывать активной.
+    pub fn workspace_is_default(&self) -> bool {
+        let default = ocbox_core::config::default_workspace_dir();
+        self.workspace.text.trim() == default.to_string_lossy().trim()
+    }
 }
 
 // --------------------------------------------------------------------- docker

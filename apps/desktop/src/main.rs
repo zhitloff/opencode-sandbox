@@ -563,4 +563,31 @@ mod tests {
         assert!(!rt.state.models.dirty);
         assert!(!rt.state.pending_discard);
     }
+
+    #[test]
+    fn env_page_offers_folder_picker_and_default_reset() {
+        let mut rt = runtime();
+        rt.state.section = Section::Env;
+        rt.state.env.mode = EditorMode::Form;
+        rt.state.env.workspace = rune::TextEdit::new("/tmp/custom-project");
+        rt.state.env.dirty = false;
+        rt.frame(0.0);
+
+        rt.find_by_role("button", "Выбрать папку…")
+            .expect("кнопка выбора каталога");
+
+        rt.click_by_role("button", "Вернуть по умолчанию");
+        rt.frame(0.0);
+
+        let default = ocbox_core::config::default_workspace_dir();
+        assert_eq!(
+            rt.state.env.workspace.text, default.to_string_lossy(),
+            "сброс возвращает каталог по умолчанию"
+        );
+        assert!(rt.state.env.dirty, "сброс ждёт «Сохранить»");
+        let reset = rt
+            .find_by_role("button", "Вернуть по умолчанию")
+            .expect("кнопка сброса");
+        assert!(reset.disabled, "на значении по умолчанию сброс не нужен");
+    }
 }

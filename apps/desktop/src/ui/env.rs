@@ -3,7 +3,7 @@
 use rune::tok::Theme;
 use rune::{El, col, row, text};
 
-use crate::state::{EditorMode, EnvForm, State};
+use crate::state::{EditorMode, EnvForm, State, short_path};
 use crate::ui::components::*;
 
 pub fn view(s: &State, t: Theme) -> El {
@@ -78,6 +78,7 @@ fn top_bar(s: &State, t: Theme) -> El {
 fn workspace_card(s: &State, t: Theme) -> El {
     let exists = s.workspace_exists();
     let path = s.workspace_display();
+    let default_hint = short_path(&ocbox_core::config::default_workspace_dir());
     let status = if exists {
         pill(t, "Каталог найден", good())
     } else {
@@ -103,6 +104,65 @@ fn workspace_card(s: &State, t: Theme) -> El {
             "/Users/you/project",
             |s: &mut State| &mut s.env.workspace,
         ))
+        .child(
+            row()
+                .w_full()
+                .gap(8.0)
+                .center_y()
+                .child(button_tx(
+                    "Выбрать папку…",
+                    ButtonKind::Secondary,
+                    true,
+                    t,
+                    |s: &mut State, tx: &mut rune::Tx| {
+                        let options = rune::FileDialogOptions {
+                            title: "Рабочий каталог для opencode".into(),
+                            directory: s.workspace_path(),
+                            confirm_label: Some("Выбрать".into()),
+                            ..Default::default()
+                        };
+                        tx.open_folder(options, |s: &mut State, result, tx| match result {
+                            Ok(Some(path)) => {
+                                s.env.set_workspace(&path);
+                                s.set_toast(
+                                    format!(
+                                        "Рабочий каталог: {}",
+                                        short_path(&path)
+                                    ),
+                                    true,
+                                );
+                                tx.instant();
+                            }
+                            Ok(None) => {}
+                            Err(error) => {
+                                s.env.error = Some(format!(
+                                    "Не удалось открыть выбор каталога: {error}"
+                                ));
+                            }
+                        });
+                    },
+                ))
+                .child(button(
+                    "Вернуть по умолчанию",
+                    ButtonKind::Ghost,
+                    !s.env.workspace_is_default(),
+                    t,
+                    |s: &mut State| match s.env.reset_workspace() {
+                        Ok(()) => {
+                            s.set_toast("Рабочий каталог сброшен к значению по умолчанию", true)
+                        }
+                        Err(error) => s.env.error = Some(error),
+                    },
+                ))
+                .child(
+                    text(format!("По умолчанию: {default_hint}"))
+                        .font(TINY)
+                        .color(t.text_secondary)
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .truncate(),
+                ),
+        )
         .child(
             row()
                 .w_full()

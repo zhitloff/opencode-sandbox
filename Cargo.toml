@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/ocbox-core", "apps/desktop"]
 
 [workspace.package]
-version = "2.1.3"
+version = "2.1.4"
 edition = "2024"
 license = "MIT"
 rust-version = "1.99"
@@ -19,6 +19,7 @@ rune = { git = "https://github.com/anomalyco/rune", rev = "d1bc8097ac0fc9231a1e2
     "hunspell",
     "media",
     "metal-backend",
+    "native-file-dialog",
     "png",
     "svg",
     "x11",
