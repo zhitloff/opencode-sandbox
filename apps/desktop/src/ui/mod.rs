@@ -260,15 +260,11 @@ static MOON_ICON: Icon = Icon {
 };
 
 fn footer(s: &State, t: Theme) -> El {
-    let sun_color = if s.dark {
-        t.text_secondary
+    // Показываем тему, на которую переключимся: в тёмной — солнце, в светлой — луну.
+    let (theme_icon, theme_hint) = if s.dark {
+        (&SUN_ICON, "Переключить на светлую тему")
     } else {
-        t.warn
-    };
-    let moon_color = if s.dark {
-        t.accent_text
-    } else {
-        t.text_secondary
+        (&MOON_ICON, "Переключить на тёмную тему")
     };
     col()
         .w_full()
@@ -276,8 +272,7 @@ fn footer(s: &State, t: Theme) -> El {
         .child(
             row()
                 .w_fit()
-                .gap(5.0)
-                .center_y()
+                .center()
                 .padding(8.0)
                 .radius(8.0)
                 .fill(t.control_track)
@@ -286,10 +281,9 @@ fn footer(s: &State, t: Theme) -> El {
                 .focusable(true)
                 .role("button")
                 .key("theme-toggle")
-                .label("Переключить тему")
+                .label(theme_hint)
                 .on_press(|s: &mut State| s.dark = !s.dark)
-                .child(icon(&SUN_ICON, 16.0).color(sun_color))
-                .child(icon(&MOON_ICON, 16.0).color(moon_color)),
+                .child(icon(theme_icon, 16.0).color(t.accent_text)),
         )
         .child(
             col()
