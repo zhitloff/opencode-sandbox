@@ -363,10 +363,10 @@ fn hints(s: &State, t: Theme) -> El {
         );
     }
     problems.extend(s.proxy.warnings.iter().cloned());
-    if let Some(toast) = &s.toast {
-        if !toast.ok {
-            problems.push(toast.text.clone());
-        }
+    if let Some(toast) = &s.toast
+        && !toast.ok
+    {
+        problems.push(toast.text.clone());
     }
 
     let mut body = col().w_full().gap(8.0);

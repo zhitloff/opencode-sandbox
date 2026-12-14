@@ -411,10 +411,10 @@ fn location_card(
                     editing,
                     t,
                     move |s: &mut State| {
-                        if let Some(server) = s.proxy.servers.get_mut(server_index) {
-                            if location_index < server.locations.len() {
-                                server.locations.remove(location_index);
-                            }
+                        if let Some(server) = s.proxy.servers.get_mut(server_index)
+                            && location_index < server.locations.len()
+                        {
+                            server.locations.remove(location_index);
                         }
                         s.proxy.dirty = true;
                     },

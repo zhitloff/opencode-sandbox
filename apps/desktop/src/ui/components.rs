@@ -192,38 +192,43 @@ pub fn readonly_field(t: Theme, label: &str, edit: &TextEdit) -> El {
 ///
 /// `key` нужен, чтобы выпадающий список нашёл поле: он позиционируется
 /// относительно него (`El::anchored`).
+#[derive(Clone, Copy)]
+pub struct SelectSpec<'a> {
+    pub key: &'a str,
+    pub label: &'a str,
+    pub value: &'a str,
+    pub placeholder: &'a str,
+    pub open: bool,
+    pub enabled: bool,
+}
+
 pub fn select_trigger<S: 'static>(
     t: Theme,
-    key: &str,
-    label: &str,
-    value: &str,
-    placeholder: &str,
-    open: bool,
-    enabled: bool,
+    spec: SelectSpec<'_>,
     on_press: impl Fn(&mut S) + 'static,
 ) -> El {
-    let has_value = !value.trim().is_empty();
+    let has_value = !spec.value.trim().is_empty();
     let mut trigger = row()
-        .key(key.to_string())
+        .key(spec.key.to_string())
         .w_full()
         .h(FIELD_HEIGHT)
         .px(10.0)
         .gap(8.0)
         .center_y()
         .radius(7.0)
-        .border(1.0, if open { accent(t) } else { t.card_border })
+        .border(1.0, if spec.open { accent(t) } else { t.card_border })
         .border_layout()
         .fill(t.bg)
-        .focusable(enabled)
+        .focusable(spec.enabled)
         .role("combobox")
-        .label(label.to_string())
+        .label(spec.label.to_string())
         .has_popup(rune::HasPopup::Listbox)
-        .expanded(open)
+        .expanded(spec.open)
         .child(
             text(if has_value {
-                value.trim().to_string()
+                spec.value.trim().to_string()
             } else {
-                placeholder.to_string()
+                spec.placeholder.to_string()
             })
             .font(BODY)
             .color(if has_value {
@@ -235,7 +240,7 @@ pub fn select_trigger<S: 'static>(
             .truncate(),
         )
         .child(text("▾".to_string()).font(SMALL).color(t.text_secondary));
-    if enabled {
+    if spec.enabled {
         trigger = trigger.on_press(on_press);
     } else {
         trigger = trigger.opacity(0.45);
@@ -246,28 +251,18 @@ pub fn select_trigger<S: 'static>(
 /// Поле-выбор с подписью — как [`field`], но вместо ввода раскрывает список.
 pub fn select_field<S: 'static>(
     t: Theme,
-    key: &str,
-    label: &str,
-    value: &str,
-    placeholder: &str,
-    open: bool,
-    enabled: bool,
+    spec: SelectSpec<'_>,
     on_press: impl Fn(&mut S) + 'static,
 ) -> El {
     col()
         .w_full()
         .gap(5.0)
-        .child(text(label.to_string()).font(TINY).color(t.text_secondary))
-        .child(select_trigger(
-            t,
-            key,
-            label,
-            value,
-            placeholder,
-            open,
-            enabled,
-            on_press,
-        ))
+        .child(
+            text(spec.label.to_string())
+                .font(TINY)
+                .color(t.text_secondary),
+        )
+        .child(select_trigger(t, spec, on_press))
 }
 
 /// Строка выпадающего списка: подпись и галочка у выбранного варианта.

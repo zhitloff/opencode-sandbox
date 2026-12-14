@@ -452,12 +452,14 @@ fn provider_detail(t: Theme, provider: &ProviderForm, index: usize, open: bool) 
         .child(if editing {
             select_field(
                 t,
-                &package_key(index),
-                "Пакет провайдера",
-                provider.package.text.trim(),
-                "@opencode/ai/providers/openai-compatible",
-                open,
-                true,
+                SelectSpec {
+                    key: &package_key(index),
+                    label: "Пакет провайдера",
+                    value: provider.package.text.trim(),
+                    placeholder: "@opencode/ai/providers/openai-compatible",
+                    open,
+                    enabled: true,
+                },
                 move |s: &mut State| s.models.toggle_package_menu(index),
             )
         } else {

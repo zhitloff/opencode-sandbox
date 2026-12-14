@@ -2,10 +2,13 @@
 
 use std::path::PathBuf;
 
-use ocbox_core::short_path;
+use ocbox_core::{CommandResult, DockerService, short_path};
 use rune::TextEdit;
 
-use super::form_text;
+use super::{State, form_text};
+
+/// Сколько последних байт журнала показывать на странице логов.
+const LOG_VIEW_BYTES: usize = 256 * 1024;
 
 // ----------------------------------------------------------------------- logs
 
@@ -93,6 +96,97 @@ impl LogsPage {
             LogsTab::Application => None,
             LogsTab::Opencode => Some(&mut self.opencode),
             LogsTab::Nginx => Some(&mut self.nginx),
+        }
+    }
+}
+
+impl State {
+    pub fn refresh_logs_tab(&mut self, tab: LogsTab) {
+        match tab {
+            LogsTab::Application => self.refresh_logs(),
+            LogsTab::Opencode | LogsTab::Nginx => self.refresh_container_logs(tab),
+        }
+    }
+
+    /// Заново читает хвост журнала приложения для страницы «Логи».
+    pub fn refresh_logs(&mut self) {
+        match self.app_log().read_tail(LOG_VIEW_BYTES) {
+            Ok(text) => {
+                self.logs.edit = form_text(&text);
+                self.logs.error = None;
+            }
+            Err(error) => {
+                self.logs.error = Some(error.to_string());
+            }
+        }
+    }
+
+    /// Запрашивает последние строки логов контейнера в фоновой задаче.
+    fn refresh_container_logs(&mut self, tab: LogsTab) {
+        let Some(service) = tab.service() else {
+            return;
+        };
+        if self.logs.container(tab).is_some_and(|slot| slot.loading) {
+            return;
+        }
+        let Some(handle) = self.handle.clone() else {
+            return;
+        };
+        let Some(layout) = self.layout.clone() else {
+            if let Some(slot) = self.logs.container_mut(tab) {
+                slot.error = Some("Каталог проекта не найден".into());
+            }
+            return;
+        };
+        if let Some(slot) = self.logs.container_mut(tab) {
+            slot.loading = true;
+            slot.error = None;
+        }
+        let label = tab.label();
+        self.log_info(format!("Чтение: {label}"));
+        let task = rune::task::spawn("ocbox container logs", move || {
+            let result = DockerService::new(layout).logs_service(service, 400);
+            handle.update(move |state, tx| {
+                state.apply_container_logs(tab, result);
+                tx.instant();
+            });
+        });
+        if task.is_err()
+            && let Some(slot) = self.logs.container_mut(tab)
+        {
+            slot.loading = false;
+            slot.error = Some("Не удалось запустить фоновую задачу".into());
+        }
+    }
+
+    fn apply_container_logs(&mut self, tab: LogsTab, result: CommandResult) {
+        let label = tab.label();
+        let ok = result.ok();
+        let output = result.output.trim().to_string();
+        let exit_code = result.exit_code;
+        let lines = output.lines().count();
+        if let Some(slot) = self.logs.container_mut(tab) {
+            slot.loading = false;
+            if ok {
+                slot.edit = form_text(&output);
+                slot.error = None;
+            } else {
+                slot.error = Some(if output.is_empty() {
+                    format!("{label}: код {exit_code}")
+                } else {
+                    output.clone()
+                });
+            }
+        }
+        if ok {
+            self.log_info(format!("{label}: получено строк — {lines}"));
+        } else {
+            let detail = if output.is_empty() {
+                format!("код {exit_code}")
+            } else {
+                output
+            };
+            self.log_error(format!("{label}: ошибка — {detail}"));
         }
     }
 }

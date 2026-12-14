@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use ocbox_core::{ContainerStatus, DockerService, PsResult};
+use rune::Tx;
 
 use super::State;
 
@@ -161,6 +162,61 @@ impl State {
             });
         })
         .ok();
+    }
+
+    /// Открывает web-UI opencode в браузере.
+    ///
+    /// Если пароль сервера уже известен (или находится в логах), ссылка несёт
+    /// `auth_token`, и opencode входит сразу, минуя экран подключения. Без
+    /// пароля открывается обычная страница входа.
+    pub fn open_ui(&mut self, tx: &mut Tx) {
+        if let Some(password) = self.docker.password.clone() {
+            let url = ocbox_core::ui_url(Some(&password));
+            let _ = tx.open_url(&url);
+            self.log_info("Открыт UI opencode с автовходом");
+            self.set_toast("UI открыт с автовходом", true);
+            return;
+        }
+        let Some(handle) = self.handle.clone() else {
+            let url = ocbox_core::ui_url(None);
+            let _ = tx.open_url(&url);
+            return;
+        };
+        let Some(layout) = self.layout.clone() else {
+            let url = ocbox_core::ui_url(None);
+            let _ = tx.open_url(&url);
+            return;
+        };
+
+        self.log_info("Поиск пароля UI и открытие в браузере");
+        self.set_toast("Ищу пароль и открываю UI…", true);
+        let task = rune::task::spawn("ocbox open ui", move || {
+            let result = DockerService::new(layout).logs_both(500);
+            let password = ocbox_core::LogParser::find_password(&result.output);
+            handle.update(move |state, tx| {
+                let found = password.is_some();
+                if let Some(password) = password {
+                    state.docker.password = Some(password);
+                    state.log_info("Пароль UI найден в логах контейнеров");
+                }
+                let url = ocbox_core::ui_url(state.docker.password.as_deref());
+                let _ = tx.open_url(&url);
+                state.set_toast(
+                    if found {
+                        "UI открыт с автовходом"
+                    } else {
+                        "UI открыт — введите пароль вручную"
+                    },
+                    true,
+                );
+                tx.instant();
+            });
+        });
+        if task.is_err() {
+            let url = ocbox_core::ui_url(None);
+            let _ = tx.open_url(&url);
+            self.set_toast("Не удалось запустить открытие UI", false);
+        }
     }
 
     pub fn start_action(&mut self, action: DockerAction) {

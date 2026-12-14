@@ -130,7 +130,7 @@ impl NginxParser {
                     let mut directive = self.statement()?;
                     directive
                         .leading_comments_mut()
-                        .extend(pending_comments.drain(..));
+                        .append(&mut pending_comments);
                     directive.set_blank_before(
                         previous_end_line > 0 && start_line - previous_end_line > 1,
                     );

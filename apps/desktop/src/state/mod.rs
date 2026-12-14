@@ -2,16 +2,15 @@
 
 use std::path::PathBuf;
 
-use ocbox_core::{
-    AppLog, AppSettings, CommandResult, DockerService, ProjectLayout, short_path,
-};
-use rune::{AppHandle, TextEdit, Tx};
+use ocbox_core::{AppLog, AppSettings, ProjectLayout, short_path};
+use rune::{AppHandle, TextEdit};
 
 mod docker;
 mod env;
 mod logs;
 mod models;
 mod proxy;
+mod section;
 #[cfg(test)]
 mod tests;
 
@@ -25,89 +24,7 @@ pub use models::{
     RemoteModels,
 };
 pub use proxy::{LocationForm, ProxyPage, ServerForm};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Section {
-    Overview,
-    Docker,
-    Opencode,
-    Proxy,
-    Env,
-    Logs,
-}
-
-impl Section {
-    pub const ALL: [Section; 6] = [
-        Section::Overview,
-        Section::Docker,
-        Section::Opencode,
-        Section::Proxy,
-        Section::Env,
-        Section::Logs,
-    ];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Section::Overview => "Обзор",
-            Section::Docker => "Docker",
-            Section::Opencode => "Провайдеры",
-            Section::Proxy => "Прокси (nginx)",
-            Section::Env => "Рабочий каталог",
-            Section::Logs => "Логи",
-        }
-    }
-
-    pub fn monogram(self) -> &'static str {
-        match self {
-            Section::Overview => "O",
-            Section::Docker => "D",
-            Section::Opencode => "П",
-            Section::Proxy => "P",
-            Section::Env => "К",
-            Section::Logs => "L",
-        }
-    }
-
-    pub fn hint(self) -> &'static str {
-        match self {
-            Section::Overview => "Состояние окружения",
-            Section::Docker => "Контейнеры и логи",
-            Section::Opencode => "Модели и доступ",
-            Section::Proxy => "Маршруты и порты",
-            Section::Env => "Проект и хранилище",
-            Section::Logs => "Журнал и контейнеры",
-        }
-    }
-
-    pub fn title(self) -> &'static str {
-        match self {
-            Section::Overview => "Добро пожаловать",
-            Section::Docker => "Окружение Docker",
-            Section::Opencode => "Провайдеры",
-            Section::Proxy => "nginx и маршруты",
-            Section::Env => "Рабочий каталог",
-            Section::Logs => "Логи",
-        }
-    }
-
-    pub fn subtitle(self) -> &'static str {
-        match self {
-            Section::Overview => {
-                "Всё важное на одном экране: статус, быстрые действия и подсказки."
-            }
-            Section::Docker => {
-                "Запускайте, останавливайте и проверяйте изолированное окружение opencode."
-            }
-            Section::Opencode => "Провайдеры, модели и правила доступа агента в одном месте.",
-            Section::Proxy => "Порты на хосте, адреса upstream и заголовки, которые видит сервер.",
-            Section::Env => "",
-            Section::Logs => "Журнал приложения и логи контейнеров opencode и nginx.",
-        }
-    }
-}
-
-/// Сколько последних байт журнала показывать на странице логов.
-const LOG_VIEW_BYTES: usize = 256 * 1024;
+pub use section::Section;
 
 #[derive(Clone, Debug)]
 pub struct Toast {
@@ -219,95 +136,6 @@ impl State {
         self.refresh_logs_tab(tab);
     }
 
-    pub fn refresh_logs_tab(&mut self, tab: LogsTab) {
-        match tab {
-            LogsTab::Application => self.refresh_logs(),
-            LogsTab::Opencode | LogsTab::Nginx => self.refresh_container_logs(tab),
-        }
-    }
-
-    /// Заново читает хвост журнала приложения для страницы «Логи».
-    pub fn refresh_logs(&mut self) {
-        match self.app_log().read_tail(LOG_VIEW_BYTES) {
-            Ok(text) => {
-                self.logs.edit = form_text(&text);
-                self.logs.error = None;
-            }
-            Err(error) => {
-                self.logs.error = Some(error.to_string());
-            }
-        }
-    }
-
-    /// Запрашивает последние строки логов контейнера в фоновой задаче.
-    fn refresh_container_logs(&mut self, tab: LogsTab) {
-        let Some(service) = tab.service() else {
-            return;
-        };
-        if self.logs.container(tab).is_some_and(|slot| slot.loading) {
-            return;
-        }
-        let Some(handle) = self.handle.clone() else {
-            return;
-        };
-        let Some(layout) = self.layout.clone() else {
-            if let Some(slot) = self.logs.container_mut(tab) {
-                slot.error = Some("Каталог проекта не найден".into());
-            }
-            return;
-        };
-        if let Some(slot) = self.logs.container_mut(tab) {
-            slot.loading = true;
-            slot.error = None;
-        }
-        let label = tab.label();
-        self.log_info(format!("Чтение: {label}"));
-        let task = rune::task::spawn("ocbox container logs", move || {
-            let result = DockerService::new(layout).logs_service(service, 400);
-            handle.update(move |state, tx| {
-                state.apply_container_logs(tab, result);
-                tx.instant();
-            });
-        });
-        if task.is_err() {
-            if let Some(slot) = self.logs.container_mut(tab) {
-                slot.loading = false;
-                slot.error = Some("Не удалось запустить фоновую задачу".into());
-            }
-        }
-    }
-
-    fn apply_container_logs(&mut self, tab: LogsTab, result: ocbox_core::CommandResult) {
-        let label = tab.label();
-        let ok = result.ok();
-        let output = result.output.trim().to_string();
-        let exit_code = result.exit_code;
-        let lines = output.lines().count();
-        if let Some(slot) = self.logs.container_mut(tab) {
-            slot.loading = false;
-            if ok {
-                slot.edit = form_text(&output);
-                slot.error = None;
-            } else {
-                slot.error = Some(if output.is_empty() {
-                    format!("{label}: код {exit_code}")
-                } else {
-                    output.clone()
-                });
-            }
-        }
-        if ok {
-            self.log_info(format!("{label}: получено строк — {lines}"));
-        } else {
-            let detail = if output.is_empty() {
-                format!("код {exit_code}")
-            } else {
-                output
-            };
-            self.log_error(format!("{label}: ошибка — {detail}"));
-        }
-    }
-
     pub fn any_dirty(&self) -> bool {
         self.models.dirty || self.proxy.dirty || self.env.dirty
     }
@@ -332,11 +160,11 @@ impl State {
     pub fn load_all(&mut self, ensure: bool) {
         match ProjectLayout::resolve_project_dir() {
             Ok(layout) => {
-                if ensure {
-                    if let Err(error) = layout.ensure_ready() {
-                        self.log_error(format!("Подготовка проекта: {error}"));
-                        self.set_toast(error.to_string(), false);
-                    }
+                if ensure
+                    && let Err(error) = layout.ensure_ready()
+                {
+                    self.log_error(format!("Подготовка проекта: {error}"));
+                    self.set_toast(error.to_string(), false);
                 }
                 self.project_label = layout.display_path();
                 self.log_info(format!("Проект: {}", self.project_label));
@@ -534,134 +362,6 @@ impl State {
             .sum()
     }
 
-    /// Открывает web-UI opencode в браузере.
-    ///
-    /// Если пароль сервера уже известен (или находится в логах), ссылка несёт
-    /// `auth_token`, и opencode входит сразу, минуя экран подключения. Без
-    /// пароля открывается обычная страница входа.
-    pub fn open_ui(&mut self, tx: &mut Tx) {
-        if let Some(password) = self.docker.password.clone() {
-            let url = ocbox_core::ui_url(Some(&password));
-            let _ = tx.open_url(&url);
-            self.log_info("Открыт UI opencode с автовходом");
-            self.set_toast("UI открыт с автовходом", true);
-            return;
-        }
-        let Some(handle) = self.handle.clone() else {
-            let url = ocbox_core::ui_url(None);
-            let _ = tx.open_url(&url);
-            return;
-        };
-        let Some(layout) = self.layout.clone() else {
-            let url = ocbox_core::ui_url(None);
-            let _ = tx.open_url(&url);
-            return;
-        };
-
-        self.log_info("Поиск пароля UI и открытие в браузере");
-        self.set_toast("Ищу пароль и открываю UI…", true);
-        let task = rune::task::spawn("ocbox open ui", move || {
-            let result = DockerService::new(layout).logs_both(500);
-            let password = ocbox_core::LogParser::find_password(&result.output);
-            handle.update(move |state, tx| {
-                let found = password.is_some();
-                if let Some(password) = password {
-                    state.docker.password = Some(password);
-                    state.log_info("Пароль UI найден в логах контейнеров");
-                }
-                let url = ocbox_core::ui_url(state.docker.password.as_deref());
-                let _ = tx.open_url(&url);
-                state.set_toast(
-                    if found {
-                        "UI открыт с автовходом"
-                    } else {
-                        "UI открыт — введите пароль вручную"
-                    },
-                    true,
-                );
-                tx.instant();
-            });
-        });
-        if task.is_err() {
-            let url = ocbox_core::ui_url(None);
-            let _ = tx.open_url(&url);
-            self.set_toast("Не удалось запустить открытие UI", false);
-        }
-    }
-
-    /// Запрашивает у сервера провайдера список моделей (`baseURL + endpoint`).
-    ///
-    /// Запрос уходит в фоновой задаче изнутри compose-сети, поэтому кнопку
-    /// можно нажимать и во время правки формы.
-    pub fn fetch_provider_models(&mut self, index: usize) {
-        let Some(provider) = self.models.providers.get(index) else {
-            return;
-        };
-        if matches!(provider.remote, RemoteModels::Loading) {
-            return;
-        }
-        let Some(handle) = self.handle.clone() else {
-            self.set_toast("Фоновые задачи ещё не готовы", false);
-            return;
-        };
-        let Some(layout) = self.layout.clone() else {
-            self.set_toast("Каталог проекта не найден", false);
-            return;
-        };
-        let url = provider.models_url();
-        if url.is_empty() {
-            self.set_toast("Сначала укажите Base URL провайдера", false);
-            return;
-        }
-        self.models.providers[index].remote = RemoteModels::Loading;
-        let logged_url = url.clone();
-        self.log_info(format!(
-            "Запрос списка моделей: {}",
-            self.models.provider_label(index)
-        ));
-        rune::task::spawn("ocbox models list", move || {
-            let result = DockerService::new(layout).fetch_models(&url);
-            let outcome = if result.ok() {
-                ocbox_core::parse_models(&result.output)
-            } else {
-                Err(fetch_error(&result))
-            };
-            handle.update(move |state, tx| {
-                let (toast, ok, log_line) = {
-                    let Some(provider) = state.models.providers.get_mut(index) else {
-                        return;
-                    };
-                    match outcome {
-                        Ok(models) => {
-                            let count = models.len();
-                            provider.remote = RemoteModels::Loaded(models);
-                            (
-                                format!("Сервер вернул моделей: {count}"),
-                                true,
-                                format!("Список моделей получен: {count} (запрос: {logged_url})"),
-                            )
-                        }
-                        Err(message) => {
-                            provider.remote = RemoteModels::Failed(message.clone());
-                            (
-                                format!("Список моделей: {message}"),
-                                false,
-                                format!("Список моделей: {message} (запрос: {logged_url})"),
-                            )
-                        }
-                    }
-                };
-                if ok {
-                    state.log_info(log_line);
-                } else {
-                    state.log_error(log_line);
-                }
-                state.set_toast(toast, ok);
-                tx.instant();
-            });
-        })
-        .ok();
-    }
 }
 
 impl crate::ui::PageDirty for State {
@@ -677,26 +377,4 @@ impl crate::ui::PageDirty for State {
 
 pub(crate) fn form_text(value: &str) -> TextEdit {
     TextEdit::new(value)
-}
-
-/// Короткое сообщение об ошибке запроса: тело HTML-ошибки в UI не помещается.
-fn fetch_error(result: &CommandResult) -> String {
-    let output = result.output.trim();
-    if output.is_empty() {
-        return format!("Запрос завершился с кодом {}", result.exit_code);
-    }
-    if output.starts_with('<') {
-        return "Сервер вернул ошибку вместо списка моделей.".into();
-    }
-    let line = output
-        .lines()
-        .find(|line| !line.trim().is_empty())
-        .unwrap_or(output)
-        .trim();
-    const LIMIT: usize = 240;
-    if line.chars().count() > LIMIT {
-        format!("{}…", line.chars().take(LIMIT).collect::<String>())
-    } else {
-        line.to_string()
-    }
 }

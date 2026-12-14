@@ -2,10 +2,13 @@
 
 use std::path::PathBuf;
 
-use ocbox_core::{FileIo, Model, OpencodeDocument, Permission, ProjectLayout, Provider};
+use ocbox_core::{
+    CommandResult, DockerService, FileIo, Model, OpencodeDocument, Permission, ProjectLayout,
+    Provider,
+};
 use rune::TextEdit;
 
-use super::form_text;
+use super::{State, form_text};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum EditorMode {
@@ -241,19 +244,20 @@ impl ModelsPage {
                 }
             }
             Some(DeleteTarget::Model { provider, model }) => {
-                if let Some(form) = self.providers.get_mut(provider) {
-                    if model < form.models.len() {
-                        form.models.remove(model);
-                        self.dirty = true;
-                    }
-                }
-            }
-            Some(DeleteTarget::Permission { index }) => {
-                if index < self.permissions.len() {
-                    self.permissions.remove(index);
+                if let Some(form) = self.providers.get_mut(provider)
+                    && model < form.models.len()
+                {
+                    form.models.remove(model);
                     self.dirty = true;
                 }
             }
+            Some(DeleteTarget::Permission { index })
+                if index < self.permissions.len() =>
+            {
+                self.permissions.remove(index);
+                self.dirty = true;
+            }
+            Some(DeleteTarget::Permission { .. }) => {}
             None => {}
         }
     }
@@ -437,5 +441,103 @@ impl ModelsPage {
 
     fn doc_path(&self) -> Option<PathBuf> {
         self.layout.as_ref().map(ProjectLayout::opencode_json)
+    }
+}
+
+impl State {
+    /// Запрашивает у сервера провайдера список моделей (`baseURL + endpoint`).
+    ///
+    /// Запрос уходит в фоновой задаче изнутри compose-сети, поэтому кнопку
+    /// можно нажимать и во время правки формы.
+    pub fn fetch_provider_models(&mut self, index: usize) {
+        let Some(provider) = self.models.providers.get(index) else {
+            return;
+        };
+        if matches!(provider.remote, RemoteModels::Loading) {
+            return;
+        }
+        let Some(handle) = self.handle.clone() else {
+            self.set_toast("Фоновые задачи ещё не готовы", false);
+            return;
+        };
+        let Some(layout) = self.layout.clone() else {
+            self.set_toast("Каталог проекта не найден", false);
+            return;
+        };
+        let url = provider.models_url();
+        if url.is_empty() {
+            self.set_toast("Сначала укажите Base URL провайдера", false);
+            return;
+        }
+        self.models.providers[index].remote = RemoteModels::Loading;
+        let logged_url = url.clone();
+        self.log_info(format!(
+            "Запрос списка моделей: {}",
+            self.models.provider_label(index)
+        ));
+        rune::task::spawn("ocbox models list", move || {
+            let result = DockerService::new(layout).fetch_models(&url);
+            let outcome = if result.ok() {
+                ocbox_core::parse_models(&result.output)
+            } else {
+                Err(fetch_error(&result))
+            };
+            handle.update(move |state, tx| {
+                let (toast, ok, log_line) = {
+                    let Some(provider) = state.models.providers.get_mut(index) else {
+                        return;
+                    };
+                    match outcome {
+                        Ok(models) => {
+                            let count = models.len();
+                            provider.remote = RemoteModels::Loaded(models);
+                            (
+                                format!("Сервер вернул моделей: {count}"),
+                                true,
+                                format!("Список моделей получен: {count} (запрос: {logged_url})"),
+                            )
+                        }
+                        Err(message) => {
+                            provider.remote = RemoteModels::Failed(message.clone());
+                            (
+                                format!("Список моделей: {message}"),
+                                false,
+                                format!("Список моделей: {message} (запрос: {logged_url})"),
+                            )
+                        }
+                    }
+                };
+                if ok {
+                    state.log_info(log_line);
+                } else {
+                    state.log_error(log_line);
+                }
+                state.set_toast(toast, ok);
+                tx.instant();
+            });
+        })
+        .ok();
+    }
+}
+
+/// Короткое сообщение об ошибке запроса: тело HTML-ошибки в UI не помещается.
+pub(super) fn fetch_error(result: &CommandResult) -> String {
+    let output = result.output.trim();
+    if output.is_empty() {
+        return format!("Запрос завершился с кодом {}", result.exit_code);
+    }
+    if output.starts_with('<') {
+        return "Сервер вернул ошибку вместо списка моделей.".into();
+    }
+    let line = output
+        .lines()
+        .find(|line| !line.trim().is_empty())
+        .unwrap_or(output)
+        .trim();
+    const LIMIT: usize = 240;
+    if line.chars().count() > LIMIT {
+        format!("{}…", line.chars().take(LIMIT).collect::<String>())
+    } else {
+        line.to_string()
     }
 }

@@ -1,4 +1,5 @@
 use super::*;
+use super::models::fetch_error;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 
