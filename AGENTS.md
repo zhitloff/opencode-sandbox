@@ -15,7 +15,8 @@ Rust 2024 + [Rune](https://github.com/anomalyco/rune) desktop-оболочка �
 ## Устройство
 
 - `crates/ocbox-core/src/config.rs` — `ProjectLayout`: где лежит `docker-opencode`,
-  как создать `.env`, куда разворачиваются встроенные шаблоны (`~/.ocbox`).
+  как создать `.env`, куда разворачиваются встроенные шаблоны
+  (`~/.opencode-sandbox/docker-opencode`, миграция из `~/.ocbox`).
   Переопределение каталога проекта — `OCBOX_PROJECT`.
   `resolve_workspace` считает относительный `WORKSPACE` от каталога проекта, как
   compose. `ensure_ready` создаёт `.env`, `~/.opencode-sandbox/workspace`,

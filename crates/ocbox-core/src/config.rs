@@ -2,7 +2,9 @@
 //!
 //! By default the app uses `docker-opencode/` next to the working directory.
 //! If it is absent (a packaged build), the embedded templates are unpacked to
-//! `~/.ocbox/docker-opencode`, so the app is self-contained.
+//! `~/.opencode-sandbox/docker-opencode`, so the app is self-contained.
+//! Existing installs migrated from the old `~/.ocbox/docker-opencode` keep
+//! their edited files.
 
 use std::path::{Component, Path, PathBuf};
 
@@ -147,7 +149,7 @@ impl ProjectLayout {
     }
 
     /// Finds the managed project: `OCBOX_PROJECT`, then `./docker-opencode`,
-    /// then the embedded copy in `~/.ocbox/docker-opencode`.
+    /// then the embedded copy in `~/.opencode-sandbox/docker-opencode`.
     pub fn resolve_project_dir() -> Result<Self, ConfigError> {
         if let Some(override_dir) = std::env::var_os("OCBOX_PROJECT") {
             let text = override_dir.to_string_lossy();
@@ -371,16 +373,23 @@ fn set_default(document: &mut EnvDocument, key: &str, value: &Path) -> bool {
 }
 
 fn unpack_embedded_project() -> Result<ProjectLayout, ConfigError> {
-    let target = home_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join(".ocbox")
-        .join("docker-opencode");
-    std::fs::create_dir_all(&target).map_err(|e| {
+    let home = home_dir().unwrap_or_else(|| PathBuf::from("."));
+    let target = home.join(".opencode-sandbox").join("docker-opencode");
+    let legacy = home.join(".ocbox").join("docker-opencode");
+    unpack_embedded_project_into(&target, &legacy)
+}
+
+fn unpack_embedded_project_into(
+    target: &Path,
+    legacy: &Path,
+) -> Result<ProjectLayout, ConfigError> {
+    std::fs::create_dir_all(target).map_err(|e| {
         ConfigError::new(format!(
             "Не удалось развернуть встроенный проект в {}: {e}",
             target.display()
         ))
     })?;
+    migrate_legacy_project(legacy, target)?;
     for template in templates() {
         let file = target.join(template.name);
         if !file.exists() {
@@ -394,6 +403,57 @@ fn unpack_embedded_project() -> Result<ProjectLayout, ConfigError> {
             .map_err(|e| ConfigError::new(format!("Не удалось создать {}: {e}", env.display())))?;
     }
     Ok(ProjectLayout::new(target))
+}
+
+/// Moves files from the old `~/.ocbox/docker-opencode` into the new location.
+/// Existing files in `target` win, so repeated runs never overwrite edits made
+/// after the update. The old directory is removed once everything is copied.
+fn migrate_legacy_project(legacy: &Path, target: &Path) -> Result<(), ConfigError> {
+    if !legacy.is_dir() {
+        return Ok(());
+    }
+    copy_missing_tree(legacy, target)?;
+    if legacy != target {
+        std::fs::remove_dir_all(legacy).map_err(|e| {
+            ConfigError::new(format!(
+                "Не удалось удалить старый каталог проекта {}: {e}",
+                legacy.display()
+            ))
+        })?;
+        if let Some(parent) = legacy.parent() {
+            let _ = std::fs::remove_dir(parent);
+        }
+    }
+    Ok(())
+}
+
+fn copy_missing_tree(from: &Path, to: &Path) -> Result<(), ConfigError> {
+    std::fs::create_dir_all(to)
+        .map_err(|e| ConfigError::new(format!("Не удалось создать {}: {e}", to.display())))?;
+    let entries = std::fs::read_dir(from)
+        .map_err(|e| ConfigError::new(format!("Не удалось прочитать {}: {e}", from.display())))?;
+    for entry in entries {
+        let entry = entry.map_err(|e| {
+            ConfigError::new(format!("Не удалось прочитать {}: {e}", from.display()))
+        })?;
+        let source = entry.path();
+        let destination = to.join(entry.file_name());
+        let file_type = entry.file_type().map_err(|e| {
+            ConfigError::new(format!("Не удалось прочитать {}: {e}", source.display()))
+        })?;
+        if file_type.is_dir() {
+            copy_missing_tree(&source, &destination)?;
+        } else if !destination.exists() {
+            std::fs::copy(&source, &destination).map_err(|e| {
+                ConfigError::new(format!(
+                    "Не удалось перенести {} в {}: {e}",
+                    source.display(),
+                    destination.display()
+                ))
+            })?;
+        }
+    }
+    Ok(())
 }
 
 fn write_template(path: &Path, template: &Template) -> Result<(), ConfigError> {
@@ -425,28 +485,25 @@ fn write_bytes(path: &Path, bytes: &[u8]) -> Result<(), ConfigError> {
         .map_err(|e| ConfigError::new(format!("Не удалось записать {}: {e}", path.display())))
 }
 
-/// Default workspace: `~/.opencode-sandbox/workspace`.
-pub fn default_workspace_dir() -> PathBuf {
+fn sandbox_data_dir() -> PathBuf {
     home_dir()
         .unwrap_or_else(|| PathBuf::from("."))
         .join(".opencode-sandbox")
-        .join("workspace")
+}
+
+/// Default workspace: `~/.opencode-sandbox/workspace`.
+pub fn default_workspace_dir() -> PathBuf {
+    sandbox_data_dir().join("workspace")
 }
 
 /// Default opencode config: `~/.opencode-sandbox/opencode-config`.
 pub fn default_opencode_config_dir() -> PathBuf {
-    home_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join(".opencode-sandbox")
-        .join("opencode-config")
+    sandbox_data_dir().join("opencode-config")
 }
 
 /// Default opencode data: `~/.opencode-sandbox/opencode-data`.
 pub fn default_opencode_data_dir() -> PathBuf {
-    home_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join(".opencode-sandbox")
-        .join("opencode-data")
+    sandbox_data_dir().join("opencode-data")
 }
 
 pub fn home_dir() -> Option<PathBuf> {
@@ -504,6 +561,80 @@ mod tests {
     fn templates_cover_every_expected_file() {
         let names: Vec<&str> = templates().iter().map(|template| template.name).collect();
         assert_eq!(names, TEMPLATE_FILES);
+    }
+
+    fn temp_dir(label: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "ocbox-config-{label}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ))
+    }
+
+    #[test]
+    fn unpack_migrates_legacy_project_files() {
+        let base = temp_dir("migrate");
+        let legacy = base.join(".ocbox").join("docker-opencode");
+        let target = base.join(".opencode-sandbox").join("docker-opencode");
+        std::fs::create_dir_all(legacy.join("workspace")).unwrap();
+        std::fs::write(legacy.join("docker-compose.yml"), "custom compose\n").unwrap();
+        std::fs::write(legacy.join(".env"), "WORKSPACE=/custom\n").unwrap();
+        std::fs::write(legacy.join("update-opencode.sh"), "#!/bin/sh\n").unwrap();
+        std::fs::write(legacy.join("workspace").join("notes.txt"), "hello\n").unwrap();
+
+        let layout = unpack_embedded_project_into(&target, &legacy).unwrap();
+
+        assert_eq!(layout.root(), target.as_path());
+        assert_eq!(
+            FileIo::read(&target.join("docker-compose.yml")).unwrap(),
+            "custom compose\n",
+            "отредактированный compose сохраняется"
+        );
+        assert_eq!(
+            FileIo::read(&target.join(".env")).unwrap(),
+            "WORKSPACE=/custom\n",
+            "существующий .env не перезаписывается"
+        );
+        assert_eq!(
+            FileIo::read(&target.join("workspace").join("notes.txt")).unwrap(),
+            "hello\n",
+            "файлы вложенных каталогов переносятся"
+        );
+        assert!(target.join("Dockerfile").is_file(), "недостающие шаблоны создаются");
+        assert!(target.join("nginx-proxy.conf").is_file());
+        assert!(!legacy.exists(), "старый каталог удаляется после переноса");
+        assert!(!base.join(".ocbox").exists(), "пустой ~/.ocbox тоже убирается");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn unpack_keeps_existing_target_files_when_migrating() {
+        let base = temp_dir("migrate-existing");
+        let legacy = base.join(".ocbox").join("docker-opencode");
+        let target = base.join(".opencode-sandbox").join("docker-opencode");
+        std::fs::create_dir_all(&legacy).unwrap();
+        std::fs::create_dir_all(&target).unwrap();
+        std::fs::write(legacy.join("nginx-proxy.conf"), "old legacy nginx\n").unwrap();
+        std::fs::write(legacy.join(".env"), "WORKSPACE=/legacy\n").unwrap();
+        std::fs::write(target.join("nginx-proxy.conf"), "new target nginx\n").unwrap();
+
+        unpack_embedded_project_into(&target, &legacy).unwrap();
+
+        assert_eq!(
+            FileIo::read(&target.join("nginx-proxy.conf")).unwrap(),
+            "new target nginx\n",
+            "файл в новом каталоге имеет приоритет"
+        );
+        assert_eq!(
+            FileIo::read(&target.join(".env")).unwrap(),
+            "WORKSPACE=/legacy\n",
+            "недостающий в новом каталоге файл переносится из старого"
+        );
+        assert!(!legacy.exists());
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
