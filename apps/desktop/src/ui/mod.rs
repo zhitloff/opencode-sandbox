@@ -49,6 +49,10 @@ pub fn view(s: &State, _cx: &mut Cx<State>) -> El {
                 .child(status_bar(s, t)),
         );
     let mut root = col().w_full().h_full().fill(t.bg).child(page);
+    // Список пакетов рисуется поверх страницы, иначе его обрезает прокрутка.
+    if let Some(menu) = models::package_menu(s, t) {
+        root = root.child(menu);
+    }
     // Подтверждения рисуются поверх всей страницы, а не внутри неё.
     if let Some(dialog) = models::delete_dialog(s, t) {
         root = root.child(dialog);

@@ -595,6 +595,8 @@ pub struct ModelsPage {
     pub load_error: Option<String>,
     /// Удаление ждёт подтверждения в модальном окне.
     pub pending_delete: Option<DeleteTarget>,
+    /// Провайдер, у которого раскрыт список пакетов.
+    pub package_open: Option<usize>,
 }
 
 /// Что пользователь попросил удалить: провайдера или одну из его моделей.
@@ -768,6 +770,26 @@ impl ModelsPage {
         }
     }
 
+    /// Выбирает провайдера и сворачивает раскрытый список пакетов.
+    pub fn select_provider(&mut self, index: usize) {
+        self.selected = index;
+        self.package_open = None;
+    }
+
+    /// Раскрывает список пакетов провайдера или сворачивает его.
+    pub fn toggle_package_menu(&mut self, index: usize) {
+        self.package_open = (self.package_open != Some(index)).then_some(index);
+    }
+
+    /// Ставит выбранный пакет и закрывает список.
+    pub fn choose_package(&mut self, index: usize, package: &str) {
+        if let Some(provider) = self.providers.get_mut(index) {
+            provider.package.text = package.trim().to_string();
+            self.dirty = true;
+        }
+        self.package_open = None;
+    }
+
     /// Имя модели для окна подтверждения: имя, иначе ID, иначе modelID.
     pub fn model_label(&self, provider: usize, model: usize) -> String {
         let Some(form) = self
@@ -793,6 +815,7 @@ impl ModelsPage {
                 if index < self.providers.len() {
                     self.providers.remove(index);
                     self.selected = self.selected.min(self.providers.len().saturating_sub(1));
+                    self.package_open = None;
                     self.dirty = true;
                 }
             }
@@ -879,6 +902,7 @@ impl ModelsPage {
             })
             .collect();
         self.permissions_editing = false;
+        self.package_open = None;
         if self.selected >= self.providers.len() {
             self.selected = self.providers.len().saturating_sub(1);
         }
@@ -895,6 +919,7 @@ impl ModelsPage {
                 self.doc = Some(document);
             }
         }
+        self.package_open = None;
         self.mode = EditorMode::Raw;
     }
 
@@ -972,6 +997,7 @@ impl ModelsPage {
         self.providers
             .iter_mut()
             .for_each(|provider| provider.editing = false);
+        self.package_open = None;
         self.dirty = false;
         self.error = None;
         Ok(())
@@ -1588,6 +1614,33 @@ mod tests {
         assert!(text.contains("\"timeout\": 30"));
         assert!(text.contains("\"reasoning\": true"));
         assert!(text.contains("\"custom\""));
+    }
+
+    #[test]
+    fn package_menu_selects_a_known_package() {
+        let mut page = ModelsPage::default();
+        page.providers = vec![ProviderForm::blank()];
+        page.toggle_package_menu(0);
+        assert_eq!(page.package_open, Some(0));
+
+        page.choose_package(0, "@opencode/ai/providers/anthropic");
+        assert_eq!(page.package_open, None);
+        assert_eq!(
+            page.providers[0].package.text,
+            "@opencode/ai/providers/anthropic"
+        );
+        assert!(page.dirty, "выбор пакета ждёт сохранения");
+    }
+
+    #[test]
+    fn selecting_provider_closes_package_menu() {
+        let mut page = ModelsPage::default();
+        page.providers = vec![ProviderForm::blank(), ProviderForm::blank()];
+        page.toggle_package_menu(0);
+        page.select_provider(1);
+
+        assert_eq!(page.selected, 1);
+        assert!(page.package_open.is_none());
     }
 
     #[test]

@@ -1,11 +1,11 @@
 //! OpenCode page: providers with their models and the agent's permission rules.
 
 use rune::tok::Theme;
-use rune::{El, TextEdit, col, row, text};
+use rune::{Align, Color, El, ScrollSpec, Shadow, Side, TextEdit, col, row, text};
 
 use crate::state::{
     DeleteTarget, EditorMode, ModelForm, OpencodeTab, PermissionForm, ProviderForm, RemoteModels,
-    State,
+    Section, State,
 };
 use crate::ui::components::*;
 
@@ -52,6 +52,7 @@ fn tabs(s: &State, t: Theme) -> El {
                 s.models.tab == OpencodeTab::Models,
                 |s: &mut State| {
                     s.models.tab = OpencodeTab::Models;
+                    s.models.package_open = None;
                 },
             ),
             page_tab(
@@ -61,6 +62,7 @@ fn tabs(s: &State, t: Theme) -> El {
                 s.models.tab == OpencodeTab::Permissions,
                 |s: &mut State| {
                     s.models.tab = OpencodeTab::Permissions;
+                    s.models.package_open = None;
                 },
             ),
         ],
@@ -80,6 +82,7 @@ fn models_top_bar(s: &State, t: Theme) -> El {
                     if s.models.mode == EditorMode::Raw {
                         s.models.to_form();
                     }
+                    s.models.package_open = None;
                 },
             ),
             segment(
@@ -90,6 +93,7 @@ fn models_top_bar(s: &State, t: Theme) -> El {
                     if s.models.mode == EditorMode::Form {
                         s.models.to_raw();
                     }
+                    s.models.package_open = None;
                 },
             ),
         ],
@@ -104,7 +108,7 @@ fn models_top_bar(s: &State, t: Theme) -> El {
             |s: &mut State| {
                 let index = s.models.providers.len();
                 s.models.providers.push(ProviderForm::blank());
-                s.models.selected = index;
+                s.models.select_provider(index);
                 s.models.dirty = true;
             },
         ));
@@ -152,7 +156,7 @@ fn editor(s: &State, t: Theme) -> El {
                         |s: &mut State| {
                             let index = s.models.providers.len();
                             s.models.providers.push(ProviderForm::blank());
-                            s.models.selected = index;
+                            s.models.select_provider(index);
                             s.models.dirty = true;
                         },
                     )),
@@ -161,7 +165,8 @@ fn editor(s: &State, t: Theme) -> El {
     let index = s.models.selected;
 
     let list = provider_list(s, t);
-    let detail = provider_detail(t, provider, index);
+    let open = s.models.package_open == Some(index);
+    let detail = provider_detail(t, provider, index, open);
 
     row()
         .w_full()
@@ -203,7 +208,7 @@ fn provider_list(s: &State, t: Theme) -> El {
                     t.control_track
                 })
                 .hover_fill(if selected { accent_soft() } else { t.hover })
-                .on_press(move |s: &mut State| s.models.selected = index)
+                .on_press(move |s: &mut State| s.models.select_provider(index))
                 .child(
                     col()
                         .gap(2.0)
@@ -236,7 +241,75 @@ fn provider_list(s: &State, t: Theme) -> El {
     list
 }
 
-fn provider_detail(t: Theme, provider: &ProviderForm, index: usize) -> El {
+/// Ключ поля пакета: по нему выпадающий список находит своё место.
+fn package_key(index: usize) -> String {
+    format!("provider-package-{index}")
+}
+
+/// Выпадающий список пакетов провайдера.
+///
+/// Живёт в корне окна, а не в карточке: так прокрутка страницы его не обрезает.
+pub fn package_menu(s: &State, t: Theme) -> Option<El> {
+    if s.section != Section::Opencode
+        || s.models.tab != OpencodeTab::Models
+        || s.models.mode != EditorMode::Form
+    {
+        return None;
+    }
+    let index = s.models.package_open?;
+    let provider = s.models.providers.get(index)?;
+    if !provider.editing {
+        return None;
+    }
+    let current = provider.package.text.trim().to_string();
+    let mut options = col()
+        .w_full()
+        .gap(1.0)
+        .max_h(340.0)
+        .scroll(ScrollSpec::default());
+
+    // Пакет мог прийти из файла и не быть в списке — показываем его первым.
+    if !current.is_empty() && !ocbox_core::PROVIDER_PACKAGES.contains(&current.as_str()) {
+        let chosen = current.clone();
+        options = options.child(select_option(t, &current, true, move |s: &mut State| {
+            s.models.choose_package(index, &chosen);
+        }));
+        options = options.child(divider(t));
+    }
+    for package in ocbox_core::PROVIDER_PACKAGES {
+        let selected = *package == current;
+        let chosen = package.to_string();
+        options = options.child(select_option(t, package, selected, move |s: &mut State| {
+            s.models.choose_package(index, &chosen);
+        }));
+    }
+
+    Some(
+        col()
+            .key("provider-package-menu")
+            .w(460.0)
+            .max_h(380.0)
+            .gap(6.0)
+            .padding(8.0)
+            .radius(10.0)
+            .fill(t.card)
+            .border(1.0, t.card_border)
+            .border_layout()
+            .box_shadow(Shadow {
+                x: 0.0,
+                y: 10.0,
+                blur: 32.0,
+                spread: 0.0,
+                color: Color::BLACK.alpha(0.3),
+                inset: false,
+            })
+            .modal(true, |s: &mut State| s.models.package_open = None)
+            .anchored(package_key(index), Side::Bottom, Align::Start, 4.0)
+            .child(options),
+    )
+}
+
+fn provider_detail(t: Theme, provider: &ProviderForm, index: usize, open: bool) -> El {
     let editing = provider.editing;
     let toggle = if editing {
         button(
@@ -248,6 +321,7 @@ fn provider_detail(t: Theme, provider: &ProviderForm, index: usize) -> El {
                 if let Some(provider) = s.models.providers.get_mut(index) {
                     provider.editing = false;
                 }
+                s.models.package_open = None;
             },
         )
     } else {
@@ -257,6 +331,7 @@ fn provider_detail(t: Theme, provider: &ProviderForm, index: usize) -> El {
             true,
             t,
             move |s: &mut State| {
+                s.models.package_open = None;
                 if let Some(provider) = s.models.providers.get_mut(index) {
                     provider.editing = true;
                 }
@@ -314,14 +389,20 @@ fn provider_detail(t: Theme, provider: &ProviderForm, index: usize) -> El {
                 rune::edit_access(move |s: &mut State| &mut s.models.providers[index].name),
             ),
         ))
-        .child(form_field(
-            t,
-            "Пакет провайдера",
-            &provider.package,
-            "@opencode/ai/providers/openai-compatible",
-            editing,
-            rune::edit_access(move |s: &mut State| &mut s.models.providers[index].package),
-        ))
+        .child(if editing {
+            select_field(
+                t,
+                &package_key(index),
+                "Пакет провайдера",
+                provider.package.text.trim(),
+                "@opencode/ai/providers/openai-compatible",
+                open,
+                true,
+                move |s: &mut State| s.models.toggle_package_menu(index),
+            )
+        } else {
+            readonly_field(t, "Пакет провайдера", &provider.package)
+        })
         .child(form_field(
             t,
             "Base URL",

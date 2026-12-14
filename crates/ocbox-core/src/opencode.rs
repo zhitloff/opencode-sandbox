@@ -6,6 +6,33 @@ use serde_json::{Map, Value};
 
 use crate::config::ConfigError;
 
+/// Provider packages opencode ships; the provider form offers them as a list.
+pub const PROVIDER_PACKAGES: &[&str] = &[
+    "@opencode/ai/providers/openai",
+    "@opencode/ai/providers/openai/chat",
+    "@opencode/ai/providers/openai/responses",
+    "@opencode/ai/providers/openai-compatible",
+    "@opencode/ai/providers/openai-compatible/responses",
+    "@opencode/ai/providers/anthropic",
+    "@opencode/ai/providers/anthropic-compatible",
+    "@opencode/ai/providers/google",
+    "@opencode/ai/providers/google-vertex",
+    "@opencode/ai/providers/google-vertex/gemini",
+    "@opencode/ai/providers/google-vertex/chat",
+    "@opencode/ai/providers/google-vertex/responses",
+    "@opencode/ai/providers/google-vertex/messages",
+    "@opencode/ai/providers/azure",
+    "@opencode/ai/providers/azure/chat",
+    "@opencode/ai/providers/azure/responses",
+    "@opencode/ai/providers/amazon-bedrock",
+    "@opencode/ai/providers/amazon-bedrock/mantle",
+    "@opencode/ai/providers/amazon-bedrock/mantle/chat",
+    "@opencode/ai/providers/amazon-bedrock/mantle/messages",
+    "@opencode/ai/providers/amazon-bedrock/mantle/responses",
+    "@opencode/ai/providers/openrouter",
+    "@opencode/ai/providers/xai",
+];
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Model {
     /// Key in the provider's `models` object.

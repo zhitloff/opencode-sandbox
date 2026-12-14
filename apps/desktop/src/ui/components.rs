@@ -182,6 +182,121 @@ pub fn readonly_field(t: Theme, label: &str, edit: &TextEdit) -> El {
         )
 }
 
+/// Поле-выбор: значение и шеврон, по нажатию раскрывает список вариантов.
+///
+/// `key` нужен, чтобы выпадающий список нашёл поле: он позиционируется
+/// относительно него (`El::anchored`).
+pub fn select_trigger<S: 'static>(
+    t: Theme,
+    key: &str,
+    label: &str,
+    value: &str,
+    placeholder: &str,
+    open: bool,
+    enabled: bool,
+    on_press: impl Fn(&mut S) + 'static,
+) -> El {
+    let has_value = !value.trim().is_empty();
+    let mut trigger = row()
+        .key(key.to_string())
+        .w_full()
+        .h(FIELD_HEIGHT)
+        .px(10.0)
+        .gap(8.0)
+        .center_y()
+        .radius(7.0)
+        .border(1.0, if open { accent() } else { t.card_border })
+        .border_layout()
+        .fill(t.bg)
+        .focusable(enabled)
+        .role("combobox")
+        .label(label.to_string())
+        .has_popup(rune::HasPopup::Listbox)
+        .expanded(open)
+        .child(
+            text(if has_value {
+                value.trim().to_string()
+            } else {
+                placeholder.to_string()
+            })
+            .font(BODY)
+            .color(if has_value {
+                t.text
+            } else {
+                t.text_secondary.alpha(0.55)
+            })
+            .grow(1.0)
+            .truncate(),
+        )
+        .child(text("▾".to_string()).font(SMALL).color(t.text_secondary));
+    if enabled {
+        trigger = trigger.on_press(on_press);
+    } else {
+        trigger = trigger.opacity(0.45);
+    }
+    trigger
+}
+
+/// Поле-выбор с подписью — как [`field`], но вместо ввода раскрывает список.
+pub fn select_field<S: 'static>(
+    t: Theme,
+    key: &str,
+    label: &str,
+    value: &str,
+    placeholder: &str,
+    open: bool,
+    enabled: bool,
+    on_press: impl Fn(&mut S) + 'static,
+) -> El {
+    col()
+        .w_full()
+        .gap(5.0)
+        .child(text(label.to_string()).font(TINY).color(t.text_secondary))
+        .child(select_trigger(
+            t,
+            key,
+            label,
+            value,
+            placeholder,
+            open,
+            enabled,
+            on_press,
+        ))
+}
+
+/// Строка выпадающего списка: подпись и галочка у выбранного варианта.
+pub fn select_option<S: 'static>(
+    t: Theme,
+    label: &str,
+    selected: bool,
+    on_press: impl Fn(&mut S) + 'static,
+) -> El {
+    row()
+        .w_full()
+        .gap(8.0)
+        .center_y()
+        .padding(8.0)
+        .radius(7.0)
+        .hover_fill(t.hover)
+        .focusable(true)
+        .role("option")
+        .label(label.to_string())
+        .checked(selected)
+        .on_press(on_press)
+        .child(
+            text(label.to_string())
+                .font(MONO_SMALL)
+                .color(if selected { accent() } else { t.text })
+                .grow(1.0)
+                .truncate(),
+        )
+        .child(
+            text(if selected { "✓" } else { "" }.to_string())
+                .font(SMALL)
+                .color(accent()),
+        )
+}
+
 /// Ячейка таблицы: то же поле, но без подписи — названия колонок стоят в шапке.
 pub fn table_cell<S: PageDirty + 'static>(
     t: Theme,
