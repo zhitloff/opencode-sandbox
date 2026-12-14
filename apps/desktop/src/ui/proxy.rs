@@ -43,7 +43,7 @@ fn top_bar(s: &State, t: Theme) -> El {
                 s.proxy.mode == EditorMode::Form,
                 |s: &mut State| {
                     if s.proxy.mode == EditorMode::Raw {
-                        s.proxy.to_form();
+                        s.proxy.enter_form_mode();
                     }
                 },
             ),
@@ -53,7 +53,7 @@ fn top_bar(s: &State, t: Theme) -> El {
                 s.proxy.mode == EditorMode::Raw,
                 |s: &mut State| {
                     if s.proxy.mode == EditorMode::Form {
-                        s.proxy.to_raw();
+                        s.proxy.enter_raw_mode();
                     }
                 },
             ),

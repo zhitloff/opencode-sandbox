@@ -76,8 +76,30 @@ fn file_name(path: &Path) -> String {
         .unwrap_or_else(|| path.display().to_string())
 }
 
-/// Files the app expects in the managed project (relative to its root).
-pub const TEMPLATE_FILES: &[&str] = &[
+struct Template {
+    name: &'static str,
+    bytes: &'static [u8],
+}
+
+/// Единый список встроенных файлов проекта: имя одновременно задаёт и
+/// `TEMPLATE_FILES`, и путь для `include_bytes!`, поэтому списки не разойдутся.
+macro_rules! define_templates {
+    ($($name:literal),+ $(,)?) => {
+        /// Files the app expects in the managed project (relative to its root).
+        pub const TEMPLATE_FILES: &[&str] = &[$($name),+];
+
+        fn templates() -> &'static [Template] {
+            &[$(
+                Template {
+                    name: $name,
+                    bytes: include_bytes!(concat!("../../../docker-opencode/", $name)),
+                }
+            ),+]
+        }
+    };
+}
+
+define_templates![
     "docker-compose.yml",
     "Dockerfile",
     ".dockerignore",
@@ -88,46 +110,29 @@ pub const TEMPLATE_FILES: &[&str] = &[
     "migrate-storage.sh",
 ];
 
-struct Template {
-    name: &'static str,
-    bytes: &'static [u8],
+fn ensure_templates(root: &Path) -> Result<(), ConfigError> {
+    for template in templates() {
+        let target = root.join(template.name);
+        if !target.exists() {
+            write_template(&target, template)?;
+        }
+    }
+    Ok(())
 }
 
-fn templates() -> &'static [Template] {
-    &[
-        Template {
-            name: "docker-compose.yml",
-            bytes: include_bytes!("../../../docker-opencode/docker-compose.yml"),
-        },
-        Template {
-            name: "Dockerfile",
-            bytes: include_bytes!("../../../docker-opencode/Dockerfile"),
-        },
-        Template {
-            name: ".dockerignore",
-            bytes: include_bytes!("../../../docker-opencode/.dockerignore"),
-        },
-        Template {
-            name: "nginx-proxy.conf",
-            bytes: include_bytes!("../../../docker-opencode/nginx-proxy.conf"),
-        },
-        Template {
-            name: "opencode.json",
-            bytes: include_bytes!("../../../docker-opencode/opencode.json"),
-        },
-        Template {
-            name: ".env.example",
-            bytes: include_bytes!("../../../docker-opencode/.env.example"),
-        },
-        Template {
-            name: "update-opencode.sh",
-            bytes: include_bytes!("../../../docker-opencode/update-opencode.sh"),
-        },
-        Template {
-            name: "migrate-storage.sh",
-            bytes: include_bytes!("../../../docker-opencode/migrate-storage.sh"),
-        },
-    ]
+fn ensure_env(root: &Path) -> Result<(), ConfigError> {
+    let env = root.join(".env");
+    if env.exists() {
+        return Ok(());
+    }
+    let example = root.join(".env.example");
+    if example.exists() {
+        std::fs::copy(&example, &env)
+            .map_err(|e| ConfigError::new(format!("Не удалось создать {}: {e}", env.display())))?;
+    } else {
+        FileIo::write(&env, "WORKSPACE=\n")?;
+    }
+    Ok(())
 }
 
 const WORKSPACE_KEY: &str = "WORKSPACE";
@@ -175,22 +180,9 @@ impl ProjectLayout {
                 self.root.display()
             ))
         })?;
-        for template in templates() {
-            let target = self.root.join(template.name);
-            if !target.exists() {
-                write_template(&target, template)?;
-            }
-        }
+        ensure_templates(&self.root)?;
+        ensure_env(&self.root)?;
         let env = self.env_file();
-        if !env.exists() {
-            if self.env_example().exists() {
-                std::fs::copy(self.env_example(), &env).map_err(|e| {
-                    ConfigError::new(format!("Не удалось создать {}: {e}", env.display()))
-                })?;
-            } else {
-                FileIo::write(&env, "WORKSPACE=\n")?;
-            }
-        }
         self.prepare_default_workspace(&env)?;
         self.prepare_default_storage(&env)?;
         self.ensure_opencode_json()?;
@@ -381,18 +373,8 @@ fn unpack_embedded_project_into(
         ))
     })?;
     migrate_legacy_project(legacy, target)?;
-    for template in templates() {
-        let file = target.join(template.name);
-        if !file.exists() {
-            write_template(&file, template)?;
-        }
-    }
-    let env = target.join(".env");
-    let example = target.join(".env.example");
-    if !env.exists() && example.exists() {
-        std::fs::copy(&example, &env)
-            .map_err(|e| ConfigError::new(format!("Не удалось создать {}: {e}", env.display())))?;
-    }
+    ensure_templates(target)?;
+    ensure_env(target)?;
     Ok(ProjectLayout::new(target))
 }
 
@@ -566,6 +548,11 @@ mod tests {
     fn templates_cover_every_expected_file() {
         let names: Vec<&str> = templates().iter().map(|template| template.name).collect();
         assert_eq!(names, TEMPLATE_FILES);
+        let mut unique = names.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(unique.len(), names.len(), "имена шаблонов не повторяются");
+        assert!(templates().iter().all(|template| !template.bytes.is_empty()));
     }
 
     fn temp_dir(label: &str) -> PathBuf {

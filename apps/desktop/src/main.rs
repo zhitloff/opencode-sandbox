@@ -85,7 +85,7 @@ fn main() {
             }),
             ("raw", |s| {
                 s.section = Section::Opencode;
-                s.models.to_raw();
+                s.models.enter_raw_mode();
             }),
             ("rules", |s| {
                 s.section = Section::Opencode;

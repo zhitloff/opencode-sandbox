@@ -38,6 +38,11 @@ impl EnvPage {
         let text = match FileIo::read(&path) {
             Ok(text) => text,
             Err(error) => {
+                self.doc = None;
+                self.entries.clear();
+                self.workspace = form_text("");
+                self.dirty = false;
+                self.error = None;
                 self.load_error = Some(error.to_string());
                 return;
             }
@@ -95,10 +100,32 @@ impl EnvPage {
             .doc
             .clone()
             .ok_or_else(|| "Не удалось прочитать .env".to_string())?;
-        document.set(FREE_MODELS_KEY, if visible { "0" } else { "1" });
+        let value = if visible { "0" } else { "1" };
+        document.set(FREE_MODELS_KEY, value);
         let rendered = document.render();
         FileIo::write(&path, &rendered).map_err(|error| error.to_string())?;
-        self.fill_entries(&document);
+        // Не пересобираем все поля формы: в них могут быть несохранённые
+        // правки, которые переключатель не должен молча затирать.
+        if let Some(entry) = self
+            .entries
+            .iter_mut()
+            .find(|entry| entry.key.text.trim() == FREE_MODELS_KEY)
+        {
+            entry.value = form_text(value);
+        } else {
+            let leading = document
+                .entry(FREE_MODELS_KEY)
+                .map(|entry| entry.leading.clone())
+                .unwrap_or_default();
+            self.entries.insert(
+                0,
+                EnvForm {
+                    key: form_text(FREE_MODELS_KEY),
+                    value: form_text(value),
+                    leading,
+                },
+            );
+        }
         self.doc = Some(document);
         self.error = None;
         Ok(())

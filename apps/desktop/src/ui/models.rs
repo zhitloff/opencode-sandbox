@@ -80,7 +80,7 @@ fn models_top_bar(s: &State, t: Theme) -> El {
                 s.models.mode == EditorMode::Form,
                 |s: &mut State| {
                     if s.models.mode == EditorMode::Raw {
-                        s.models.to_form();
+                        s.models.enter_form_mode();
                     }
                     s.models.package_open = None;
                 },
@@ -91,7 +91,7 @@ fn models_top_bar(s: &State, t: Theme) -> El {
                 s.models.mode == EditorMode::Raw,
                 |s: &mut State| {
                     if s.models.mode == EditorMode::Form {
-                        s.models.to_raw();
+                        s.models.enter_raw_mode();
                     }
                     s.models.package_open = None;
                 },

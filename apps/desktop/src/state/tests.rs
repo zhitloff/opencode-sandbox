@@ -310,6 +310,61 @@ fn free_models_toggle_keeps_unsaved_workspace_edit() {
 }
 
 #[test]
+fn free_models_toggle_preserves_unsaved_entry_edits() {
+    let layout = temp_layout();
+    std::fs::write(
+        layout.env_file(),
+        "WORKSPACE=/tmp/old\nOPENCODE_CONFIG=/tmp/cfg\n",
+    )
+    .unwrap();
+    let mut page = EnvPage::default();
+    page.load(&layout);
+    let config_index = page
+        .entries
+        .iter()
+        .position(|entry| entry.key.text == "OPENCODE_CONFIG")
+        .unwrap();
+    page.entries[config_index].value = form_text("/tmp/edited");
+    page.dirty = true;
+
+    page.set_free_models_visible(true).unwrap();
+
+    let edited = page
+        .entries
+        .iter()
+        .find(|entry| entry.key.text == "OPENCODE_CONFIG")
+        .unwrap();
+    assert_eq!(
+        edited.value.text, "/tmp/edited",
+        "несохранённая правка другой переменной остаётся в форме"
+    );
+    assert_eq!(page.entries[0].key.text, "OPENCODE_DISABLE_FREE_MODELS");
+    let text = FileIo::read(&layout.env_file()).unwrap();
+    assert!(text.contains("OPENCODE_CONFIG=/tmp/cfg"));
+    assert!(text.contains("OPENCODE_DISABLE_FREE_MODELS=0"));
+}
+
+#[test]
+fn env_load_error_clears_stale_state() {
+    let layout = temp_layout();
+    std::fs::write(layout.env_file(), "WORKSPACE=/tmp/old\n").unwrap();
+    let mut page = EnvPage::default();
+    page.load(&layout);
+    assert!(page.doc.is_some());
+    page.workspace = form_text("/tmp/dirty");
+    page.dirty = true;
+
+    std::fs::remove_file(layout.env_file()).unwrap();
+    page.load(&layout);
+
+    assert!(page.load_error.is_some());
+    assert!(page.doc.is_none());
+    assert!(page.entries.is_empty());
+    assert!(page.workspace.text.is_empty());
+    assert!(!page.dirty, "ошибка чтения не оставляет флаг изменений");
+}
+
+#[test]
 fn env_save_keeps_comments_and_workspace() {
     let layout = temp_layout();
     std::fs::write(
@@ -327,6 +382,89 @@ fn env_save_keeps_comments_and_workspace() {
     assert!(text.contains("WORKSPACE=\"/tmp/my project\""));
     assert!(text.contains("# Каталог кода, который монтируется в /workspace."));
     assert!(text.contains("OPENCODE_CONFIG="));
+}
+
+#[test]
+fn switching_editor_modes_without_edits_keeps_pages_clean() {
+    let layout = temp_layout();
+    FileIo::write(&layout.opencode_json(), "{}\n").unwrap();
+    let mut models = ModelsPage::default();
+    models.load(&layout);
+    models.enter_raw_mode();
+    assert_eq!(models.mode, EditorMode::Raw);
+    models.enter_form_mode();
+    assert_eq!(models.mode, EditorMode::Form);
+    assert!(!models.dirty, "переключение режимов без правок не грязнит файл");
+
+    models.enter_raw_mode();
+    models.raw = form_text("{}\n\n");
+    models.enter_form_mode();
+    assert!(models.dirty, "правка в raw-редакторе помечается как изменение");
+
+    std::fs::write(
+        layout.nginx_conf(),
+        include_str!("../../../../docker-opencode/nginx-proxy.conf"),
+    )
+    .unwrap();
+    let mut proxy = ProxyPage::default();
+    proxy.load(&layout);
+    proxy.enter_raw_mode();
+    assert_eq!(proxy.mode, EditorMode::Raw);
+    proxy.enter_form_mode();
+    assert_eq!(proxy.mode, EditorMode::Form);
+    assert!(!proxy.dirty, "переключение режимов nginx без правок не грязнит файл");
+
+    proxy.enter_raw_mode();
+    let edited = format!("{}\n", proxy.raw.text);
+    proxy.raw = form_text(&edited);
+    proxy.enter_form_mode();
+    assert!(proxy.dirty, "правка raw nginx помечается как изменение");
+}
+
+#[test]
+fn switching_to_raw_reports_form_errors_and_stays_in_form() {
+    let mut models = ModelsPage::default();
+    let mut provider = ProviderForm::blank();
+    provider.id = form_text("dup");
+    provider.name = form_text("A");
+    let mut duplicate = ProviderForm::blank();
+    duplicate.id = form_text("dup");
+    duplicate.name = form_text("B");
+    models.doc = Some(ocbox_core::OpencodeDocument::parse("{}").unwrap());
+    models.providers = vec![provider, duplicate];
+
+    models.enter_raw_mode();
+
+    assert_eq!(models.mode, EditorMode::Form);
+    assert!(
+        models
+            .error
+            .as_deref()
+            .is_some_and(|error| error.contains("dup")),
+        "ошибка дубликата показывается пользователю"
+    );
+}
+
+#[test]
+fn models_save_reports_duplicate_ids_and_keeps_file() {
+    let layout = temp_layout();
+    FileIo::write(&layout.opencode_json(), "{}\n").unwrap();
+    let mut page = ModelsPage::default();
+    page.load(&layout);
+    let mut first = ProviderForm::blank();
+    first.id = form_text("dup");
+    first.name = form_text("A");
+    let mut second = ProviderForm::blank();
+    second.id = form_text("dup");
+    second.name = form_text("B");
+    page.providers = vec![first, second];
+    page.dirty = true;
+
+    let error = page.save().unwrap_err();
+
+    assert!(error.contains("dup"));
+    assert_eq!(FileIo::read(&layout.opencode_json()).unwrap(), "{}\n");
+    assert!(page.dirty, "несохранённые изменения остаются");
 }
 
 #[test]

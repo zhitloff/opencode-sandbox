@@ -211,8 +211,52 @@ impl OpencodeDocument {
         permissions
     }
 
+    /// Checks that identifiers the form is about to write are unique.
+    pub fn validate(providers: &[Provider]) -> Result<(), ConfigError> {
+        let mut seen_providers = std::collections::HashSet::new();
+        let mut duplicates: Vec<String> = Vec::new();
+        for provider in providers {
+            let id = provider.id.trim();
+            if id.is_empty() {
+                continue;
+            }
+            if !seen_providers.insert(id) {
+                let item = format!("провайдер «{id}»");
+                if !duplicates.contains(&item) {
+                    duplicates.push(item);
+                }
+            }
+            let mut seen_models = std::collections::HashSet::new();
+            for model in &provider.models {
+                let model_id = model.id.trim();
+                if model_id.is_empty() {
+                    continue;
+                }
+                if !seen_models.insert(model_id) {
+                    let item = format!("модель «{model_id}» у провайдера «{id}»");
+                    if !duplicates.contains(&item) {
+                        duplicates.push(item);
+                    }
+                }
+            }
+        }
+        if duplicates.is_empty() {
+            Ok(())
+        } else {
+            Err(ConfigError::new(format!(
+                "Повторяются идентификаторы: {}.",
+                duplicates.join(", ")
+            )))
+        }
+    }
+
     /// Moves form state into the JSON tree (the file is not written yet).
-    pub fn apply(&mut self, providers: &[Provider], permissions: &[Permission]) {
+    pub fn apply(
+        &mut self,
+        providers: &[Provider],
+        permissions: &[Permission],
+    ) -> Result<(), ConfigError> {
+        Self::validate(providers)?;
         let old_providers = self
             .root
             .get("providers")
@@ -312,6 +356,7 @@ impl OpencodeDocument {
             array.push(Value::Object(node));
         }
         self.root.insert("permissions".into(), Value::Array(array));
+        Ok(())
     }
 }
 
@@ -344,7 +389,7 @@ mod tests {
         let mut document = OpencodeDocument::parse(CONFIG).unwrap();
         let providers = document.providers();
         let permissions = document.permissions();
-        document.apply(&providers, &permissions);
+        document.apply(&providers, &permissions).unwrap();
         let rendered = document.render();
 
         let reparsed = OpencodeDocument::parse(&rendered).unwrap();
@@ -381,7 +426,7 @@ mod tests {
             .models
             .push(Model::new("local-model", "Local Model", "local-model"));
 
-        document.apply(&providers, &permissions);
+        document.apply(&providers, &permissions).unwrap();
         let rendered = document.render();
 
         assert!(rendered.contains("\"http://proxy:9999/v1\""));
@@ -416,7 +461,7 @@ mod tests {
         let mut document = OpencodeDocument::parse(json).unwrap();
         let providers = document.providers();
         let permissions = document.permissions();
-        document.apply(&providers, &permissions);
+        document.apply(&providers, &permissions).unwrap();
         let rendered = document.render();
 
         for key in [
@@ -440,7 +485,7 @@ mod tests {
         .unwrap();
         let mut providers = document.providers();
         providers.retain(|provider| provider.id != "a");
-        document.apply(&providers, &[]);
+        document.apply(&providers, &[]).unwrap();
         let rendered = document.render();
 
         assert!(rendered.contains("\"b\""));
@@ -462,7 +507,31 @@ mod tests {
                 .unwrap();
         let providers = document.providers();
         let permissions = document.permissions();
-        document.apply(&providers, &permissions);
+        document.apply(&providers, &permissions).unwrap();
         assert!(document.render().contains("\"models\": {}"));
+    }
+
+    #[test]
+    fn rejects_duplicate_provider_and_model_ids() {
+        let mut document =
+            OpencodeDocument::parse(r#"{"providers": {"p": {"name": "P"}}}"#).unwrap();
+        let before = document.render();
+        let mut first = Provider::new("dup", "A", "pkg", "http://a");
+        first.models.push(Model::new("m", "M1", ""));
+        first.models.push(Model::new("m", "M2", ""));
+        let providers = vec![
+            first,
+            Provider::new("dup", "B", "pkg", "http://b"),
+        ];
+
+        let error = document.apply(&providers, &[]).unwrap_err();
+        let message = error.to_string();
+        assert!(message.contains("dup"), "ошибка называет провайдера");
+        assert!(message.contains("m"), "ошибка называет модель");
+        assert_eq!(
+            document.render(),
+            before,
+            "ошибка валидации не меняет документ"
+        );
     }
 }

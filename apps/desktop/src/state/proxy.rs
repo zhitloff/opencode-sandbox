@@ -15,6 +15,9 @@ pub struct ProxyPage {
     pub servers: Vec<ServerForm>,
     pub selected: usize,
     pub raw: TextEdit,
+    /// Текст в raw-редакторе на момент входа в него — чтобы отличать
+    /// переключение режима от реальной правки.
+    raw_baseline: String,
     pub dirty: bool,
     pub error: Option<String>,
     pub load_error: Option<String>,
@@ -91,7 +94,9 @@ impl ProxyPage {
                 self.doc = None;
                 self.load_error = Some(error.to_string());
                 self.raw = form_text("");
+                self.raw_baseline.clear();
                 self.servers.clear();
+                self.dirty = false;
                 return;
             }
         };
@@ -104,6 +109,7 @@ impl ProxyPage {
                 self.doc = None;
                 self.servers.clear();
                 self.raw = form_text(&text);
+                self.raw_baseline = text;
                 self.load_error = Some(error.to_string());
                 self.dirty = false;
             }
@@ -118,6 +124,7 @@ impl ProxyPage {
             .collect();
         self.select_visible_or_first();
         self.raw = form_text(raw_text);
+        self.raw_baseline = raw_text.to_string();
         self.doc = Some(document);
         self.dirty = false;
         self.error = None;
@@ -168,19 +175,31 @@ impl ProxyPage {
         self.selected = first;
     }
 
-    pub fn to_raw(&mut self) {
+    pub fn enter_raw_mode(&mut self) {
         if let Some(mut document) = self.doc.clone() {
-            if let Ok(servers) = self.server_vms() {
-                if document.apply(&servers).is_ok() {
-                    self.raw = form_text(&document.render());
-                    self.doc = Some(document);
+            let servers = match self.server_vms() {
+                Ok(servers) => servers,
+                Err(error) => {
+                    self.error = Some(error);
+                    return;
                 }
+            };
+            if let Err(error) = document.apply(&servers) {
+                self.error = Some(error.to_string());
+                return;
             }
+            let rendered = document.render();
+            self.raw = form_text(&rendered);
+            self.raw_baseline = rendered;
+            self.doc = Some(document);
+            self.error = None;
         }
         self.mode = EditorMode::Raw;
     }
 
-    pub fn to_form(&mut self) {
+    pub fn enter_form_mode(&mut self) {
+        let was_dirty = self.dirty;
+        let raw_changed = self.raw.text != self.raw_baseline;
         if !self.raw.text.trim().is_empty() {
             match NginxDocument::parse(&self.raw.text) {
                 Ok(document) => {
@@ -193,7 +212,7 @@ impl ProxyPage {
                 }
             }
         }
-        self.dirty = true;
+        self.dirty = was_dirty || raw_changed;
         self.mode = EditorMode::Form;
     }
 

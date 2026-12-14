@@ -34,6 +34,9 @@ pub struct ModelsPage {
     pub permissions_editing: bool,
     pub selected: usize,
     pub raw: TextEdit,
+    /// Текст в raw-редакторе на момент входа в него — чтобы отличать
+    /// переключение режима от реальной правки.
+    raw_baseline: String,
     pub dirty: bool,
     pub error: Option<String>,
     pub load_error: Option<String>,
@@ -265,6 +268,7 @@ impl ModelsPage {
                 self.doc = None;
                 self.load_error = Some(error.to_string());
                 self.raw = form_text("");
+                self.raw_baseline.clear();
                 self.providers.clear();
                 self.permissions.clear();
                 self.dirty = false;
@@ -281,6 +285,7 @@ impl ModelsPage {
                 self.providers.clear();
                 self.permissions.clear();
                 self.raw = form_text(&text);
+                self.raw_baseline = text;
                 self.load_error = Some(error.to_string());
                 self.dirty = false;
             }
@@ -325,23 +330,31 @@ impl ModelsPage {
             self.selected = self.providers.len().saturating_sub(1);
         }
         self.raw = form_text(raw_text);
+        self.raw_baseline = raw_text.to_string();
         self.doc = Some(document);
         self.dirty = false;
         self.error = None;
     }
 
-    pub fn to_raw(&mut self) {
+    pub fn enter_raw_mode(&mut self) {
         if let Some(mut document) = self.doc.clone() {
-            if Self::apply_forms_into(self, &mut document).is_ok() {
-                self.raw = form_text(&document.render());
-                self.doc = Some(document);
+            if let Err(error) = Self::apply_forms_into(self, &mut document) {
+                self.error = Some(error);
+                return;
             }
+            let rendered = document.render();
+            self.raw = form_text(&rendered);
+            self.raw_baseline = rendered;
+            self.doc = Some(document);
+            self.error = None;
         }
         self.package_open = None;
         self.mode = EditorMode::Raw;
     }
 
-    pub fn to_form(&mut self) {
+    pub fn enter_form_mode(&mut self) {
+        let was_dirty = self.dirty;
+        let raw_changed = self.raw.text != self.raw_baseline;
         if !self.raw.text.trim().is_empty() {
             match OpencodeDocument::parse(&self.raw.text) {
                 Ok(document) => {
@@ -354,7 +367,7 @@ impl ModelsPage {
                 }
             }
         }
-        self.dirty = true;
+        self.dirty = was_dirty || raw_changed;
         self.mode = EditorMode::Form;
     }
 
@@ -387,8 +400,9 @@ impl ModelsPage {
                 effect: permission.effect.text.trim().to_string(),
             })
             .collect();
-        document.apply(&providers, &permissions);
-        Ok(())
+        document
+            .apply(&providers, &permissions)
+            .map_err(|error| error.to_string())
     }
 
     pub fn save(&mut self) -> Result<(), String> {
