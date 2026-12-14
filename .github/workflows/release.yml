@@ -51,7 +51,6 @@ jobs:
             arch: x64
     env:
       HAS_SIGNING: ${{ secrets.MACOS_CERTIFICATE != '' }}
-      SIGNING_KEYCHAIN: ${{ runner.temp }}/signing.keychain-db
       SIGNING_KEYCHAIN_PASSWORD: ${{ secrets.MACOS_KEYCHAIN_PASSWORD || 'ocbox-signing' }}
     steps:
       - uses: actions/checkout@v4
@@ -97,6 +96,7 @@ jobs:
         env:
           MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
           MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          SIGNING_KEYCHAIN: ${{ runner.temp }}/signing.keychain-db
         run: |
           set -euo pipefail
           KEYCHAIN="$SIGNING_KEYCHAIN"
