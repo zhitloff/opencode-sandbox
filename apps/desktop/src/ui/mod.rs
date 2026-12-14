@@ -7,7 +7,7 @@ mod models;
 mod overview;
 mod proxy;
 
-use rune::{Color, Cx, El, ScrollSpec, Shadow, col, el, row, text};
+use rune::{Color, Cx, El, Icon, ScrollSpec, Shadow, col, el, icon, row, text};
 
 use crate::state::{Section, State};
 use crate::theme::Theme;
@@ -247,46 +247,49 @@ fn nav_item(s: &State, t: Theme, section: Section) -> El {
     item
 }
 
+static SUN_ICON: Icon = Icon {
+    name: "theme-sun",
+    view: 16.0,
+    body: r#"<circle cx="8" cy="8" r="2.75" stroke="currentColor" stroke-width="1.5" fill="none"/><path d="M8 1.75V3M8 13V14.25M1.75 8H3M13 8H14.25M3.6 3.6L4.45 4.45M11.55 11.55L12.4 12.4M3.6 12.4L4.45 11.55M11.55 4.45L12.4 3.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>"#,
+};
+
+static MOON_ICON: Icon = Icon {
+    name: "theme-moon",
+    view: 16.0,
+    body: r#"<path d="M13.25 9.5A5.5 5.5 0 0 1 6.5 2.75A5.5 5.5 0 1 0 13.25 9.5Z" stroke="currentColor" stroke-width="1.5" fill="none" stroke-linejoin="round"/>"#,
+};
+
 fn footer(s: &State, t: Theme) -> El {
+    let sun_color = if s.dark {
+        t.text_secondary
+    } else {
+        t.warn
+    };
+    let moon_color = if s.dark {
+        t.accent_text
+    } else {
+        t.text_secondary
+    };
     col()
         .w_full()
         .gap(8.0)
         .child(
             row()
-                .w_full()
-                .gap(8.0)
+                .w_fit()
+                .gap(5.0)
                 .center_y()
                 .padding(8.0)
                 .radius(8.0)
                 .fill(t.control_track)
+                .hover_fill(t.hover)
+                .press_fill(t.press)
                 .focusable(true)
                 .role("button")
                 .key("theme-toggle")
                 .label("Переключить тему")
                 .on_press(|s: &mut State| s.dark = !s.dark)
-                .child(
-                    el().size(20.0, 20.0)
-                        .radius(10.0)
-                        .center()
-                        .fill(accent(t))
-                        .child(
-                            text(if s.dark { "D" } else { "L" }.to_string())
-                                .font(TINY)
-                                .color(t.on_accent),
-                        ),
-                )
-                .child(
-                    text(
-                        if s.dark {
-                            "Тёмная тема"
-                        } else {
-                            "Светлая тема"
-                        }
-                        .to_string(),
-                    )
-                    .font(SMALL)
-                    .color(t.text),
-                ),
+                .child(icon(&SUN_ICON, 16.0).color(sun_color))
+                .child(icon(&MOON_ICON, 16.0).color(moon_color)),
         )
         .child(
             col()
