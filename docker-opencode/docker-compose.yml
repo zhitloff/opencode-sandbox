@@ -39,8 +39,11 @@ services:
     volumes:
       - ./nginx-proxy.conf:/etc/nginx/nginx.conf:ro
     networks:
-      - isolated_network  # Для связи с opencode
-      - host_network      # Для доступа к хосту (LM Studio)
+      isolated_network:
+        aliases:
+          - opencode.ai
+          - models.opencode.ai  # Для бесплатных моделей OpenCode через nginx
+      host_network: {}        # Для доступа к хосту (LM Studio)
 
 networks:
   isolated_network:

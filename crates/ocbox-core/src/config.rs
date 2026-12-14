@@ -118,10 +118,13 @@ fn ensure_templates(root: &Path) -> Result<(), ConfigError> {
         }
     }
     ensure_free_models_env(root)?;
+    ensure_free_models_aliases(root)?;
+    ensure_free_models_stream(root)?;
     Ok(())
 }
 
 const FREE_MODELS_KEY: &str = "OPENCODE_DISABLE_FREE_MODELS";
+const FREE_MODELS_ALIASES: [&str; 2] = ["opencode.ai", "models.opencode.ai"];
 
 /// Добавляет в существующий `docker-compose.yml` проброс
 /// `OPENCODE_DISABLE_FREE_MODELS` из `.env` в контейнер opencode.
@@ -231,6 +234,364 @@ fn add_free_models_env(text: &str) -> Option<String> {
     if trailing_newline {
         rendered.push_str(newline);
     }
+    Some(rendered)
+}
+
+/// Добавляет proxy-контейнеру сетевые алиасы `opencode.ai` и
+/// `models.opencode.ai` в `isolated_network`: без них контейнер opencode не
+/// сможет даже найти нужные хосты, оставаясь в изолированной сети.
+fn ensure_free_models_aliases(root: &Path) -> Result<(), ConfigError> {
+    let path = root.join("docker-compose.yml");
+    let text = FileIo::read(&path)?;
+    if let Some(patched) = add_free_models_aliases(&text) {
+        FileIo::write(&path, &patched)?;
+    }
+    Ok(())
+}
+
+fn line_indent(line: &str) -> usize {
+    line.len() - line.trim_start_matches(' ').len()
+}
+
+fn is_comment_or_blank(line: &str) -> bool {
+    let trimmed = line.trim();
+    trimmed.is_empty() || trimmed.starts_with('#')
+}
+
+fn block_end(lines: &[String], start: usize, parent_indent: usize) -> usize {
+    for (index, line) in lines.iter().enumerate().skip(start) {
+        if !is_comment_or_blank(line) && line_indent(line) <= parent_indent {
+            return index;
+        }
+    }
+    lines.len()
+}
+
+fn split_inline_comment(text: &str) -> (&str, Option<&str>) {
+    match text.find('#') {
+        Some(index) => (text[..index].trim_end(), Some(&text[index..])),
+        None => (text, None),
+    }
+}
+
+fn has_alias(lines: &[String], start: usize, end: usize, name: &str) -> bool {
+    lines[start..end].iter().any(|line| {
+        let trimmed = line.trim_start();
+        trimmed.strip_prefix("- ").is_some_and(|rest| {
+            let (value, _) = split_inline_comment(rest);
+            value.trim() == name
+        })
+    })
+}
+
+fn render_lines(lines: Vec<String>, newline: &str, trailing_newline: bool) -> String {
+    let mut rendered = lines.join(newline);
+    if trailing_newline {
+        rendered.push_str(newline);
+    }
+    rendered
+}
+
+fn add_free_models_aliases(text: &str) -> Option<String> {
+    let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let trailing_newline = text.ends_with('\n');
+    let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+
+    let service = lines.iter().position(|line| {
+        line_indent(line) == 2
+            && line
+                .trim_start()
+                .strip_prefix("proxy:")
+                .is_some_and(|rest| {
+                    rest.is_empty() || rest.starts_with(' ') || rest.starts_with('#')
+                })
+    })?;
+    let service_end = block_end(&lines, service + 1, 2);
+    let networks = (service + 1..service_end).find(|&index| {
+        let line = lines[index].as_str();
+        line_indent(line) == 4
+            && line
+                .trim_start()
+                .strip_prefix("networks:")
+                .is_some_and(|rest| {
+                    let rest = rest.trim();
+                    rest.is_empty() || rest.starts_with('#')
+                })
+    })?;
+    let networks_end = block_end(&lines, networks + 1, 4);
+
+    if FREE_MODELS_ALIASES
+        .iter()
+        .all(|name| has_alias(&lines, networks, networks_end, name))
+    {
+        return None;
+    }
+
+    let list_style = (networks + 1..networks_end).any(|index| {
+        line_indent(&lines[index]) == 6 && lines[index].trim_start().starts_with("- ")
+    });
+
+    if list_style {
+        let mut replacement = Vec::new();
+        let mut found_isolated = false;
+        for line in &lines[networks + 1..networks_end] {
+            let trimmed = line.trim_start();
+            if line_indent(line) == 6 && trimmed.starts_with("- ") {
+                let (item, comment) = split_inline_comment(trimmed);
+                let name = item.trim_start_matches("- ").trim();
+                if name == "isolated_network" {
+                    found_isolated = true;
+                    let mut entry = "      isolated_network:".to_string();
+                    if let Some(comment) = comment {
+                        entry.push_str("  ");
+                        entry.push_str(comment);
+                    }
+                    replacement.push(entry);
+                    replacement.push("        aliases:".into());
+                    replacement.push("          - opencode.ai".into());
+                    replacement.push("          - models.opencode.ai".into());
+                } else {
+                    let mut entry = format!("      {name}: {{}}");
+                    if let Some(comment) = comment {
+                        entry.push_str("  ");
+                        entry.push_str(comment);
+                    }
+                    replacement.push(entry);
+                }
+            } else {
+                replacement.push(line.clone());
+            }
+        }
+        if !found_isolated {
+            replacement.push("      isolated_network:".into());
+            replacement.push("        aliases:".into());
+            replacement.push("          - opencode.ai".into());
+            replacement.push("          - models.opencode.ai".into());
+        }
+        lines.splice(networks + 1..networks_end, replacement);
+        return Some(render_lines(lines, newline, trailing_newline));
+    }
+
+    let isolated = (networks + 1..networks_end).find(|&index| {
+        line_indent(&lines[index]) == 6
+            && lines[index]
+                .trim_start()
+                .strip_prefix("isolated_network:")
+                .is_some_and(|rest| {
+                    let rest = rest.trim();
+                    rest.is_empty() || rest.starts_with('#') || rest.starts_with("{}")
+                })
+    });
+    let Some(isolated) = isolated else {
+        let block = [
+            "      isolated_network:",
+            "        aliases:",
+            "          - opencode.ai",
+            "          - models.opencode.ai",
+        ];
+        lines.splice(
+            networks_end..networks_end,
+            block.iter().map(|line| (*line).to_string()),
+        );
+        return Some(render_lines(lines, newline, trailing_newline));
+    };
+
+    let isolated_line = lines[isolated].trim_start();
+    let rest = isolated_line
+        .strip_prefix("isolated_network:")
+        .unwrap_or("");
+    let (_, comment) = split_inline_comment(rest);
+    if rest.trim_start().starts_with("{}") {
+        let mut key = "      isolated_network:".to_string();
+        if let Some(comment) = comment {
+            key.push_str("  ");
+            key.push_str(comment);
+        }
+        lines[isolated] = key;
+        let block = [
+            "        aliases:".to_string(),
+            "          - opencode.ai".to_string(),
+            "          - models.opencode.ai".to_string(),
+        ];
+        lines.splice(isolated + 1..isolated + 1, block);
+        return Some(render_lines(lines, newline, trailing_newline));
+    }
+
+    let isolated_end = block_end(&lines, isolated + 1, 6);
+    let aliases = (isolated + 1..isolated_end).find(|&index| {
+        line_indent(&lines[index]) == 8
+            && lines[index]
+                .trim_start()
+                .strip_prefix("aliases:")
+                .is_some_and(|rest| {
+                    let rest = rest.trim();
+                    rest.is_empty() || rest.starts_with('#') || rest == "[]"
+                })
+    });
+    if let Some(aliases) = aliases {
+        let aliases_end = block_end(&lines, aliases + 1, 8);
+        let missing: Vec<String> = FREE_MODELS_ALIASES
+            .iter()
+            .filter(|name| !has_alias(&lines, aliases, aliases_end, name))
+            .map(|name| format!("          - {name}"))
+            .collect();
+        if missing.is_empty() {
+            return None;
+        }
+        let aliases_trimmed = lines[aliases].trim_start();
+        let aliases_rest = aliases_trimmed
+            .strip_prefix("aliases:")
+            .unwrap_or("")
+            .trim();
+        if aliases_rest.starts_with("[]") {
+            lines[aliases] = "        aliases:".to_string();
+        }
+        let last_child = (aliases + 1..aliases_end)
+            .rev()
+            .find(|&index| !is_comment_or_blank(&lines[index]));
+        let insert_at = last_child.map_or(aliases + 1, |index| index + 1);
+        lines.splice(insert_at..insert_at, missing);
+    } else {
+        let block = [
+            "        aliases:".to_string(),
+            "          - opencode.ai".to_string(),
+            "          - models.opencode.ai".to_string(),
+        ];
+        lines.splice(isolated + 1..isolated + 1, block);
+    }
+    Some(render_lines(lines, newline, trailing_newline))
+}
+
+const FREE_MODELS_STREAM_INNER: &str = r#"    # Бесплатные модели OpenCode обращаются к каталогу models.opencode.ai и API
+    # opencode.ai по HTTPS. Контейнер opencode в изолированной сети не имеет своего
+    # выхода в интернет, поэтому пропускаем TLS по SNI через proxy-контейнер:
+    # сертификаты не подменяются, доступны только эти два домена.
+    map $ssl_preread_server_name $opencode_upstream {
+        opencode.ai opencode.ai:443;
+        models.opencode.ai models.opencode.ai:443;
+        default 127.0.0.1:9; # прочие SNI — отказ
+    }
+
+    server {
+        listen 443;
+        ssl_preread on;
+
+        # Публичный resolver, а не Docker DNS 127.0.0.11: в isolated_network
+        # имена opencode.ai/models.opencode.ai указывают на сам proxy-контейнер.
+        resolver 1.1.1.1 8.8.8.8 valid=30s ipv6=off;
+        resolver_timeout 5s;
+
+        proxy_pass $opencode_upstream;
+        proxy_connect_timeout 10s;
+        proxy_timeout 1h;
+    }"#;
+
+fn free_models_stream_block(newline: &str) -> String {
+    format!(
+        "stream {{{newline}{}{newline}}}",
+        FREE_MODELS_STREAM_INNER.replace('\n', newline)
+    )
+}
+
+fn brace_delta(line: &str) -> i32 {
+    let mut delta = 0i32;
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for ch in line.chars() {
+        if let Some(q) = quote {
+            if escaped {
+                escaped = false;
+                continue;
+            }
+            if ch == '\\' && q == '"' {
+                escaped = true;
+                continue;
+            }
+            if ch == q {
+                quote = None;
+            }
+            continue;
+        }
+        match ch {
+            '#' => break,
+            '"' | '\'' => quote = Some(ch),
+            '{' => delta += 1,
+            '}' => delta -= 1,
+            _ => {}
+        }
+    }
+    delta
+}
+
+fn find_top_level_stream_block(lines: &[String]) -> Option<(usize, usize)> {
+    let mut depth = 0i32;
+    for (index, line) in lines.iter().enumerate() {
+        if depth == 0 {
+            let trimmed = line.trim_start();
+            if let Some(rest) = trimmed.strip_prefix("stream") {
+                let starts_with_space = rest.chars().next().is_some_and(char::is_whitespace);
+                if (rest.is_empty() || starts_with_space || rest.starts_with('{'))
+                    && rest.trim_start().starts_with('{')
+                {
+                    let mut inner_depth = 0i32;
+                    for (end, inner_line) in lines.iter().enumerate().skip(index) {
+                        inner_depth += brace_delta(inner_line);
+                        if inner_depth <= 0 {
+                            return Some((index, end));
+                        }
+                    }
+                    return Some((index, lines.len().saturating_sub(1)));
+                }
+            }
+        }
+        depth += brace_delta(line);
+    }
+    None
+}
+
+/// Добавляет в `nginx-proxy.conf` старый установкам блок `stream` с
+/// паспроxy по SNI для бесплатных моделей OpenCode.
+fn ensure_free_models_stream(root: &Path) -> Result<(), ConfigError> {
+    let path = root.join("nginx-proxy.conf");
+    let text = FileIo::read(&path)?;
+    if let Some(patched) = add_free_models_stream(&text) {
+        FileIo::write(&path, &patched)?;
+    }
+    Ok(())
+}
+
+fn add_free_models_stream(text: &str) -> Option<String> {
+    if text.contains("models.opencode.ai") {
+        return None;
+    }
+    if !text.contains("http") && !text.contains("events") {
+        return None;
+    }
+    let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let trailing_newline = text.ends_with('\n');
+    let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+
+    if let Some((_, close)) = find_top_level_stream_block(&lines) {
+        if lines[close].trim() != "}" {
+            return None;
+        }
+        let inner: Vec<String> = FREE_MODELS_STREAM_INNER
+            .lines()
+            .map(str::to_string)
+            .collect();
+        lines.splice(close..close, inner);
+        return Some(render_lines(lines, newline, trailing_newline));
+    }
+
+    let mut rendered = text.to_string();
+    if !rendered.is_empty() && !rendered.ends_with('\n') {
+        rendered.push_str(newline);
+    }
+    if !rendered.is_empty() {
+        rendered.push_str(newline);
+    }
+    rendered.push_str(&free_models_stream_block(newline));
+    rendered.push_str(newline);
     Some(rendered)
 }
 
@@ -666,7 +1027,11 @@ mod tests {
         unique.sort_unstable();
         unique.dedup();
         assert_eq!(unique.len(), names.len(), "имена шаблонов не повторяются");
-        assert!(templates().iter().all(|template| !template.bytes.is_empty()));
+        assert!(
+            templates()
+                .iter()
+                .all(|template| !template.bytes.is_empty())
+        );
     }
 
     fn temp_dir(label: &str) -> PathBuf {
@@ -724,6 +1089,121 @@ mod tests {
         assert_eq!(add_free_models_env("custom compose\n"), None);
         let custom = "services:\n  other:\n    image: nginx\n";
         assert_eq!(add_free_models_env(custom), None);
+    }
+
+    #[test]
+    fn adds_free_models_aliases_to_list_style_proxy_networks() {
+        let old = "services:\n  opencode:\n    image: opencode-dev:latest\n  proxy:\n    image: nginx:alpine\n    networks:\n      - isolated_network  # Для связи с opencode\n      - host_network      # Для доступа к хосту\n";
+        let patched = add_free_models_aliases(old).unwrap();
+        assert!(patched.contains(
+            "      isolated_network:  # Для связи с opencode\n        aliases:\n          - opencode.ai\n          - models.opencode.ai\n"
+        ));
+        assert!(patched.contains("      host_network: {}  # Для доступа к хосту\n"));
+        assert_eq!(
+            add_free_models_aliases(&patched),
+            None,
+            "повторно не дублируется"
+        );
+    }
+
+    #[test]
+    fn adds_free_models_aliases_to_mapping_networks() {
+        let old = "services:\n  proxy:\n    image: nginx:alpine\n    networks:\n      isolated_network:\n        aliases:\n          - local.test\n      host_network: {}\n";
+        let patched = add_free_models_aliases(old).unwrap();
+        assert!(patched.contains(
+            "        aliases:\n          - local.test\n          - opencode.ai\n          - models.opencode.ai\n"
+        ));
+        assert!(patched.contains("      host_network: {}\n"));
+        assert_eq!(add_free_models_aliases(&patched), None);
+    }
+
+    #[test]
+    fn adds_free_models_aliases_to_empty_mapping() {
+        let old = "services:\n  proxy:\n    image: nginx:alpine\n    networks:\n      isolated_network: {}\n";
+        let patched = add_free_models_aliases(old).unwrap();
+        assert!(patched.contains(
+            "      isolated_network:\n        aliases:\n          - opencode.ai\n          - models.opencode.ai\n"
+        ));
+    }
+
+    #[test]
+    fn compose_template_has_free_models_aliases() {
+        let text = include_str!("../../../docker-opencode/docker-compose.yml");
+        assert!(text.contains("- opencode.ai"));
+        assert!(text.contains("- models.opencode.ai"));
+        assert_eq!(add_free_models_aliases(text), None);
+    }
+
+    #[test]
+    fn adds_free_models_stream_to_old_nginx_config() {
+        let old = "events {\n    worker_connections 1024;\n}\n\nhttp {\n    server {\n    }\n}\n";
+        let patched = add_free_models_stream(old).unwrap();
+        assert!(patched.contains("stream {\n"));
+        assert!(patched.contains("ssl_preread on;"));
+        assert!(patched.contains("models.opencode.ai models.opencode.ai:443;"));
+        assert!(patched.contains("http {"));
+        assert_eq!(
+            add_free_models_stream(&patched),
+            None,
+            "повторно не дублируется"
+        );
+    }
+
+    #[test]
+    fn adds_free_models_stream_inside_existing_stream_block() {
+        let old =
+            "events {\n}\n\nstream {\n    server {\n        listen 12345;\n    }\n}\n\nhttp {\n}\n";
+        let patched = add_free_models_stream(old).unwrap();
+        assert_eq!(patched.matches("\nstream {").count(), 1);
+        assert_eq!(patched.matches("map $ssl_preread_server_name").count(), 1);
+        assert!(patched.contains("listen 12345;"));
+        assert!(patched.contains("models.opencode.ai models.opencode.ai:443;"));
+        assert!(patched.contains("http {\n}\n"));
+    }
+
+    #[test]
+    fn nginx_template_has_free_models_stream() {
+        let text = include_str!("../../../docker-opencode/nginx-proxy.conf");
+        assert!(text.contains("listen 443;"));
+        assert!(text.contains("models.opencode.ai models.opencode.ai:443;"));
+        assert_eq!(add_free_models_stream(text), None);
+    }
+
+    #[test]
+    fn ensure_ready_upgrades_free_models_proxy_route() {
+        let dir = temp_dir("free-models-route");
+        let layout = ProjectLayout::new(dir.clone());
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            layout.env_file(),
+            format!(
+                "WORKSPACE={}\nOPENCODE_CONFIG={}\nOPENCODE_DATA={}\n",
+                dir.join("workspace").display(),
+                dir.join("config").display(),
+                dir.join("data").display(),
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("docker-compose.yml"),
+            "services:\n  opencode:\n    image: opencode-dev:latest\n  proxy:\n    image: nginx:alpine\n    networks:\n      - isolated_network\n      - host_network\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("nginx-proxy.conf"),
+            "events {\n    worker_connections 1024;\n}\n\nhttp {\n}\n",
+        )
+        .unwrap();
+
+        layout.ensure_ready().unwrap();
+        let compose = FileIo::read(&dir.join("docker-compose.yml")).unwrap();
+        assert!(compose.contains("OPENCODE_DISABLE_FREE_MODELS"));
+        assert!(compose.contains("- opencode.ai"));
+        assert!(compose.contains("- models.opencode.ai"));
+        let nginx = FileIo::read(&dir.join("nginx-proxy.conf")).unwrap();
+        assert!(nginx.contains("stream {"));
+        assert!(nginx.contains("ssl_preread on;"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -797,10 +1277,16 @@ mod tests {
             "hello\n",
             "файлы вложенных каталогов переносятся"
         );
-        assert!(target.join("Dockerfile").is_file(), "недостающие шаблоны создаются");
+        assert!(
+            target.join("Dockerfile").is_file(),
+            "недостающие шаблоны создаются"
+        );
         assert!(target.join("nginx-proxy.conf").is_file());
         assert!(!legacy.exists(), "старый каталог удаляется после переноса");
-        assert!(!base.join(".ocbox").exists(), "пустой ~/.ocbox тоже убирается");
+        assert!(
+            !base.join(".ocbox").exists(),
+            "пустой ~/.ocbox тоже убирается"
+        );
         let _ = std::fs::remove_dir_all(&base);
     }
 
