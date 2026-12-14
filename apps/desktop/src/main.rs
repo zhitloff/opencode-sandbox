@@ -9,7 +9,7 @@ mod ui;
 
 use ocbox_core::ContainerStatus;
 use rune::{App, AppSpec, Cx, El};
-use state::{OpencodeTab, Section, State};
+use state::{LogsTab, OpencodeTab, Section, State};
 
 fn view(s: &State, cx: &mut Cx<State>) -> El {
     ui::view(s, cx)
@@ -65,6 +65,20 @@ fn main() {
             ("proxy", |s| s.section = Section::Proxy),
             ("env", |s| s.section = Section::Env),
             ("logs", |s| s.open_section(Section::Logs)),
+            ("logs-opencode", |s| {
+                s.open_section(Section::Logs);
+                s.logs.tab = LogsTab::Opencode;
+                s.logs.opencode.edit = rune::TextEdit::new(
+                    "opencode  | server listening on http://0.0.0.0:4096\nopencode  | provider lmstudio: model list refreshed (0 models)",
+                );
+            }),
+            ("logs-nginx", |s| {
+                s.open_section(Section::Logs);
+                s.logs.tab = LogsTab::Nginx;
+                s.logs.nginx.edit = rune::TextEdit::new(
+                    "proxy     | /docker-entrypoint.sh: Configuration complete; ready for start up\nproxy     | 172.20.0.1 - - [request] GET / HTTP/1.1 200",
+                );
+            }),
             ("light", |s| {
                 demo_containers(s);
                 s.dark = false;
@@ -173,6 +187,53 @@ mod tests {
             clipboard.text().as_deref().map(String::as_str),
             Some(expected.as_str()),
             "журнал целиком уходит в буфер обмена"
+        );
+    }
+
+    #[test]
+    fn logs_page_has_app_opencode_and_nginx_tabs() {
+        let mut rt = runtime();
+        rt.frame(0.0);
+        let (x, y) = rt.find("nav-L").expect("пункт меню «Логи»");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.0);
+        assert_eq!(rt.state.logs.tab, LogsTab::Application);
+        assert!(rt.find("logs-tab-app").is_some());
+        assert!(rt.find("logs-tab-opencode").is_some());
+        assert!(rt.find("logs-tab-nginx").is_some());
+
+        let (x, y) = rt.find("logs-tab-opencode").expect("вкладка opencode");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.0);
+        assert_eq!(rt.state.logs.tab, LogsTab::Opencode);
+
+        let (x, y) = rt.find("logs-tab-nginx").expect("вкладка nginx");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.0);
+        assert_eq!(rt.state.logs.tab, LogsTab::Nginx);
+    }
+
+    #[test]
+    fn container_logs_tab_copies_visible_text() {
+        let mut rt = runtime();
+        rt.state.section = Section::Logs;
+        rt.state.logs.tab = LogsTab::Nginx;
+        rt.state.logs.nginx.edit = rune::TextEdit::new("proxy | ready");
+        let clipboard = rune::clipboard::memory();
+        rt.use_clipboard(&clipboard);
+        rt.frame(0.0);
+
+        assert!(rt.find_by_role("button", "Обновить").is_ok());
+        rt.click_by_role("button", "Скопировать");
+        rt.frame(0.0);
+
+        assert_eq!(
+            clipboard.text().as_deref().map(String::as_str),
+            Some("proxy | ready"),
+            "вкладка контейнера копирует свои логи"
         );
     }
 

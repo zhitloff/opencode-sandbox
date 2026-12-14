@@ -24,8 +24,9 @@ opencode работает в Docker с изолированной сетью, а
   HTTP/1.1 и буферизации; `nginx.conf` доступен целиком.
 - **Рабочий каталог** — отдельная карточка `.env` с проверкой существования и
   аккуратный список переменных.
-- **Логи** — журнал действий приложения и фоновых задач: просмотр, обновление и
-  копирование целиком в буфер обмена.
+- **Логи** — три вкладки: «Логи приложения» (журнал действий и фоновых задач),
+  «Логи opencode» и «Логи nginx» (логи контейнеров через `docker compose logs`);
+  на каждой вкладке доступны обновление и копирование в буфер обмена.
 - Тёмная и светлая темы в стиле VS Code (Dark+ и Light+), спокойные акценты, строка состояния с последним
   сообщением, `⌘/Ctrl + S` для сохранения и `⌘/Ctrl + 1…6` для разделов.
 
@@ -137,12 +138,14 @@ cargo run -p opencode-sandbox -- --snap /tmp/rules.png    --scene rules    --set
 cargo run -p opencode-sandbox -- --snap /tmp/proxy.png    --scene proxy    --settle
 cargo run -p opencode-sandbox -- --snap /tmp/env.png      --scene env      --settle
 cargo run -p opencode-sandbox -- --snap /tmp/logs.png     --scene logs     --settle
+cargo run -p opencode-sandbox -- --snap /tmp/oclogs.png   --scene logs-opencode --settle
+cargo run -p opencode-sandbox -- --snap /tmp/nginxlogs.png --scene logs-nginx --settle
 cargo run -p opencode-sandbox -- --snap /tmp/light.png    --scene light    --settle
 cargo run -p opencode-sandbox -- --snap /tmp/raw.png      --scene raw      --settle
 ```
 
-Сцены: `overview`, `docker`, `models`, `rules`, `proxy`, `env`, `light`, `raw`,
-`password`, `offline`.
+Сцены: `overview`, `docker`, `models`, `rules`, `proxy`, `env`, `logs`,
+`logs-opencode`, `logs-nginx`, `light`, `raw`, `password`, `offline`.
 
 ## Как это работает
 

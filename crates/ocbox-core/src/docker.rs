@@ -248,17 +248,22 @@ impl DockerService {
         }
     }
 
-    pub fn logs_snapshot(&self, tail: usize) -> CommandResult {
+    /// Logs of one compose service (`opencode` or `proxy`), without ANSI colors.
+    pub fn logs_service(&self, service: &str, tail: usize) -> CommandResult {
         self.run_compose(
             &[
                 "logs",
                 "--no-color",
                 "--tail",
                 &tail.to_string(),
-                "opencode",
+                service,
             ],
             60,
         )
+    }
+
+    pub fn logs_snapshot(&self, tail: usize) -> CommandResult {
+        self.logs_service("opencode", tail)
     }
 
     /// Logs of both services (for the password and general troubleshooting).
