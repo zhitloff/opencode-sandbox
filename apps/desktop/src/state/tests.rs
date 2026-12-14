@@ -487,6 +487,7 @@ fn saving_env_remembers_workspace_in_settings() {
         proxy: ProxyPage::default(),
         env: EnvPage::default(),
         docker: DockerPage::default(),
+        environment: EnvironmentPage::default(),
         logs: LogsPage::new(State::initial_log_path()),
         settings: AppSettings::load_from(&settings_path),
         toast: None,

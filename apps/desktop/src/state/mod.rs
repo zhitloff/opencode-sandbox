@@ -7,6 +7,7 @@ use rune::{AppHandle, TextEdit};
 
 mod docker;
 mod env;
+mod environment;
 mod logs;
 mod models;
 mod proxy;
@@ -18,6 +19,7 @@ pub use docker::{DockerAction, DockerPage};
 pub use env::EnvPage;
 #[cfg(test)]
 pub use env::EnvForm;
+pub use environment::EnvironmentPage;
 pub use logs::{LogsPage, LogsTab};
 pub use models::{
     DeleteTarget, EditorMode, ModelForm, ModelsPage, OpencodeTab, PermissionForm, ProviderForm,
@@ -42,6 +44,7 @@ pub struct State {
     pub proxy: ProxyPage,
     pub env: EnvPage,
     pub docker: DockerPage,
+    pub environment: EnvironmentPage,
     pub logs: LogsPage,
     /// Пользовательские настройки приложения (не проекта): недавние каталоги.
     pub settings: AppSettings,
@@ -70,6 +73,7 @@ impl State {
             proxy: ProxyPage::default(),
             env: EnvPage::default(),
             docker: DockerPage::default(),
+            environment: EnvironmentPage::default(),
             logs: LogsPage::new(Self::initial_log_path()),
             settings: AppSettings::load(),
             toast: None,
@@ -128,6 +132,9 @@ impl State {
         if section == Section::Logs {
             self.refresh_logs_tab(self.logs.tab);
         }
+        if section == Section::Environment {
+            self.refresh_environment();
+        }
     }
 
     /// Переключает вкладку страницы «Логи» и подгружает её содержимое.
@@ -145,7 +152,7 @@ impl State {
             Section::Opencode => self.models.dirty,
             Section::Proxy => self.proxy.dirty,
             Section::Env => self.env.dirty,
-            Section::Overview | Section::Docker | Section::Logs => false,
+            Section::Overview | Section::Docker | Section::Environment | Section::Logs => false,
         }
     }
 
@@ -201,6 +208,9 @@ impl State {
             return;
         }
         self.reload_from_disk();
+        if self.section == Section::Environment {
+            self.refresh_environment();
+        }
         self.log_info("Файлы перечитаны с диска");
         self.set_toast("Файлы перечитаны с диска", true);
     }
@@ -410,7 +420,7 @@ impl crate::ui::PageDirty for State {
             Section::Opencode => self.models.dirty = true,
             Section::Proxy => self.proxy.dirty = true,
             Section::Env => self.env.dirty = true,
-            Section::Overview | Section::Docker | Section::Logs => {}
+            Section::Overview | Section::Docker | Section::Environment | Section::Logs => {}
         }
     }
 }

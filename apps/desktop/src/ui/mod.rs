@@ -3,6 +3,7 @@
 mod components;
 mod docker;
 mod env;
+mod environment;
 mod logs;
 mod models;
 mod overview;
@@ -126,6 +127,7 @@ fn page(s: &State, t: Theme) -> El {
         Section::Opencode => models::view(s, t),
         Section::Proxy => proxy::view(s, t),
         Section::Env => env::view(s, t),
+        Section::Environment => environment::view(s, t),
         Section::Logs => logs::view(s, t),
     }
 }

@@ -64,6 +64,48 @@ fn main() {
             ("models", |s| s.section = Section::Opencode),
             ("proxy", |s| s.section = Section::Proxy),
             ("env", |s| s.section = Section::Env),
+            ("environment", |s| {
+                demo_containers(s);
+                s.section = Section::Environment;
+                s.environment.host = ocbox_core::HostInfo {
+                    os: "macOS 15.0".into(),
+                    kernel: "Darwin 24.0.0".into(),
+                    architecture: "aarch64".into(),
+                    docker_version: "27.3.1".into(),
+                };
+                s.environment.report = Some(ocbox_core::parse_system_report(
+                    "@@SYSTEM@@\n\
+hostname\topencode\n\
+os\tUbuntu 24.04.1 LTS\n\
+kernel\tLinux 6.8.0-45-generic\n\
+arch\taarch64\n\
+cpus\t8\n\
+uptime\t93784\n\
+user\troot\n\
+workspace\t/workspace\n\
+mem_total_kb\t8000000\n\
+mem_available_kb\t5000000\n\
+disk_total_kb\t100000000\n\
+disk_used_kb\t20000000\n\
+disk_available_kb\t80000000\n\
+@@TOOLS@@\n\
+tool\topencode\t/usr/local/bin/opencode\t1.2.3\n\
+tool\tjava\t/usr/lib/jvm/temurin-21-jdk/bin/java\topenjdk version \"21.0.5\" 2024-10-15\n\
+tool\tjavac\t/usr/lib/jvm/temurin-21-jdk/bin/javac\tjavac 21.0.5\n\
+tool\tnode\t/usr/bin/node\tv22.11.0\n\
+tool\tnpm\t/usr/bin/npm\t10.8.2\n\
+tool\tpython3\t/usr/bin/python3\tPython 3.12.3\n\
+tool\tgo\t/usr/local/go/bin/go\tgo version go1.23.4 linux/arm64\n\
+tool\trustc\t/usr/local/cargo/bin/rustc\trustc 1.83.0 (5e1a79984 2024-11-26)\n\
+tool\tcargo\t/usr/local/cargo/bin/cargo\tcargo 1.83.0 (5ffbef321 2024-10-29)\n\
+tool\tgit\t/usr/bin/git\tgit version 2.43.0\n\
+tool\tcmake\t\t\n\
+@@ENV@@\n\
+env\tJAVA_HOME=/usr/lib/jvm/temurin-21-jdk\n\
+env\tPATH=/usr/local/go/bin:/usr/local/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n\
+env\tLANG=C.UTF-8\n",
+                ));
+            }),
             ("logs", |s| s.open_section(Section::Logs)),
             ("logs-opencode", |s| {
                 s.open_section(Section::Logs);
@@ -158,6 +200,49 @@ mod tests {
         rt.pointer_up(x, y);
         rt.frame(0.0);
         assert_eq!(rt.state.section, Section::Docker);
+    }
+
+    #[test]
+    fn environment_section_sits_above_logs_and_shows_report() {
+        let mut rt = runtime();
+        let environment = Section::ALL
+            .iter()
+            .position(|section| *section == Section::Environment)
+            .expect("раздел «Окружение»");
+        let logs = Section::ALL
+            .iter()
+            .position(|section| *section == Section::Logs)
+            .expect("раздел «Логи»");
+        assert_eq!(
+            environment + 1,
+            logs,
+            "«Окружение» стоит прямо над «Логами»"
+        );
+
+        rt.state.section = Section::Environment;
+        rt.state.environment.host.os = "macOS 15.0".into();
+        rt.state.environment.report = Some(ocbox_core::parse_system_report(
+            "@@SYSTEM@@\nhostname\topencode\nos\tUbuntu 24.04.1 LTS\n\
+kernel\tLinux 6.8.0\narch\taarch64\ncpus\t8\nuptime\t60\n\
+mem_total_kb\t8000000\nmem_available_kb\t5000000\n\
+@@TOOLS@@\n\
+tool\tjava\t/usr/lib/jvm/temurin-21-jdk/bin/java\topenjdk version \"21.0.5\"\n\
+tool\tnpm\t/usr/bin/npm\t10.8.2\n\
+@@ENV@@\nenv\tJAVA_HOME=/usr/lib/jvm/temurin-21-jdk\n",
+        ));
+        rt.frame(0.0);
+
+        assert!(rt.find("nav-E").is_some(), "пункт меню «Окружение» есть");
+        rt.find_by_role("button", "Обновить")
+            .expect("кнопка обновления сведений");
+        let clipboard = rune::clipboard::memory();
+        rt.use_clipboard(&clipboard);
+        rt.click_by_role("button", "Скопировать");
+        rt.frame(0.0);
+        let copied = clipboard.text().unwrap_or_default();
+        assert!(copied.contains("Ubuntu 24.04.1 LTS"));
+        assert!(copied.contains("JDK · java"));
+        assert!(copied.contains("JAVA_HOME=/usr/lib/jvm/temurin-21-jdk"));
     }
 
     #[test]

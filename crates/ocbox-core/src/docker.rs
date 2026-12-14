@@ -241,6 +241,61 @@ impl DockerService {
         )
     }
 
+    /// Reads OS, resources, installed tools and environment variables from the
+    /// running opencode container, plus host and Docker engine versions.
+    pub fn system_info(&self) -> crate::system::SystemInfo {
+        let result = self.run_compose(
+            &[
+                "exec",
+                "-T",
+                "opencode",
+                "sh",
+                "-lc",
+                crate::system::SYSTEM_SCRIPT,
+            ],
+            45,
+        );
+        let report = if result.ok() {
+            Some(crate::system::parse_system_report(&result.output))
+        } else {
+            None
+        };
+        let error = if result.ok() {
+            None
+        } else {
+            let output = result.output.trim();
+            if output.contains("is not running") {
+                Some(
+                    "Контейнер opencode не запущен — запустите окружение в разделе Docker."
+                        .to_string(),
+                )
+            } else if output.is_empty() {
+                Some(format!(
+                    "Не удалось получить сведения о контейнере: код {}",
+                    result.exit_code
+                ))
+            } else {
+                Some(output.to_string())
+            }
+        };
+        let docker = self.check_docker();
+        let docker_version = if docker.ok() {
+            docker.output.trim().to_string()
+        } else {
+            String::new()
+        };
+        crate::system::SystemInfo {
+            host: crate::system::HostInfo {
+                os: crate::system::host_os(),
+                kernel: crate::system::host_kernel(),
+                architecture: std::env::consts::ARCH.to_string(),
+                docker_version,
+            },
+            report,
+            error,
+        }
+    }
+
     pub fn ps(&self) -> PsResult {
         let result = self.run_compose(&["ps", "--format", "json"], 30);
         if !result.ok() {

@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/ocbox-core", "apps/desktop"]
 
 [workspace.package]
-version = "2.5.21"
+version = "2.6.0"
 edition = "2024"
 license = "MIT"
 rust-version = "1.99"

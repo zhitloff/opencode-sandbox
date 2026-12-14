@@ -7,16 +7,18 @@ pub enum Section {
     Opencode,
     Proxy,
     Env,
+    Environment,
     Logs,
 }
 
 impl Section {
-    pub const ALL: [Section; 6] = [
+    pub const ALL: [Section; 7] = [
         Section::Overview,
         Section::Docker,
         Section::Opencode,
         Section::Proxy,
         Section::Env,
+        Section::Environment,
         Section::Logs,
     ];
 
@@ -27,6 +29,7 @@ impl Section {
             Section::Opencode => "Провайдеры",
             Section::Proxy => "Прокси (nginx)",
             Section::Env => "Рабочий каталог",
+            Section::Environment => "Окружение",
             Section::Logs => "Логи",
         }
     }
@@ -38,6 +41,7 @@ impl Section {
             Section::Opencode => "П",
             Section::Proxy => "P",
             Section::Env => "К",
+            Section::Environment => "E",
             Section::Logs => "L",
         }
     }
@@ -49,6 +53,7 @@ impl Section {
             Section::Opencode => "Модели и доступ",
             Section::Proxy => "Маршруты и порты",
             Section::Env => "Проект и хранилище",
+            Section::Environment => "Контейнер и инструменты",
             Section::Logs => "Журнал и контейнеры",
         }
     }
@@ -60,6 +65,7 @@ impl Section {
             Section::Opencode => "Провайдеры",
             Section::Proxy => "nginx и маршруты",
             Section::Env => "Рабочий каталог",
+            Section::Environment => "Окружение",
             Section::Logs => "Логи",
         }
     }
@@ -75,6 +81,9 @@ impl Section {
             Section::Opencode => "Провайдеры, модели и правила доступа агента в одном месте.",
             Section::Proxy => "Порты на хосте, адреса upstream и заголовки, которые видит сервер.",
             Section::Env => "",
+            Section::Environment => {
+                "Система в контейнере opencode, установленные инструменты и переменные окружения."
+            }
             Section::Logs => "Журнал приложения и логи контейнеров opencode и nginx.",
         }
     }
