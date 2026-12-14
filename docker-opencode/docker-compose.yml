@@ -10,6 +10,10 @@ services:
     image: opencode-dev:latest
     container_name: opencode
     command: serve --hostname 0.0.0.0 --port 4096
+    environment:
+      # Скрываем бесплатные модели, которые OpenCode предоставляет сам.
+      # Чтобы вернуть их в список, укажите OPENCODE_DISABLE_FREE_MODELS=0 в .env.
+      OPENCODE_DISABLE_FREE_MODELS: "${OPENCODE_DISABLE_FREE_MODELS:-1}"
     volumes:
       # !!! Пути задаются в .env (WORKSPACE, OPENCODE_CONFIG, OPENCODE_DATA) !!!
       - "${WORKSPACE:?Укажите WORKSPACE в файле .env}:/workspace"

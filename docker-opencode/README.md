@@ -22,5 +22,9 @@ registry. Чтобы проверить версию и пересобрать, 
    `OPENCODE_CONFIG` → `~/.opencode-sandbox/opencode-config` (opencode.json, auth.json, настройки),
    `OPENCODE_DATA` → `~/.opencode-sandbox/opencode-data` (база opencode.db и логи).
    Каталоги создаются приложением автоматически и переживают пересоздание контейнера.
-3. Запускаем LM Studio или Olama. В их настройках есть запуск web-сервиса для запросов к моделям, как правило адрес будет http://127.0.0.1:1234
-4. Запустить docker контейнер. Команды запуска смотри в [opencode.md](opencode.md)
+3. Бесплатные модели, которые OpenCode предоставляет сам, по умолчанию скрыты
+   (`OPENCODE_DISABLE_FREE_MODELS=1` в `docker-compose.yml`). Чтобы снова
+   показывать их, задайте `OPENCODE_DISABLE_FREE_MODELS=0` в `.env` и
+   пересоздайте контейнер.
+4. Запускаем LM Studio или Olama. В их настройках есть запуск web-сервиса для запросов к моделям, как правило адрес будет http://127.0.0.1:1234
+5. Запустить docker контейнер. Команды запуска смотри в [opencode.md](opencode.md)
