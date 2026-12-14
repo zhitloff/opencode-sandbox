@@ -4,8 +4,9 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use ocbox_core::{
-    AppSettings, ContainerStatus, DockerService, EnvDocument, EnvEntry, FileIo, LocationVm, Model,
-    NginxDocument, OpencodeDocument, Permission, ProjectLayout, Provider, PsResult, ServerVm,
+    AppLog, AppSettings, ContainerStatus, DockerService, EnvDocument, EnvEntry, FileIo, LocationVm,
+    Model, NginxDocument, OpencodeDocument, Permission, ProjectLayout, Provider, PsResult,
+    ServerVm,
 };
 use rune::{AppHandle, TextEdit, Tx};
 
@@ -16,15 +17,17 @@ pub enum Section {
     Opencode,
     Proxy,
     Env,
+    Logs,
 }
 
 impl Section {
-    pub const ALL: [Section; 5] = [
+    pub const ALL: [Section; 6] = [
         Section::Overview,
         Section::Docker,
         Section::Opencode,
         Section::Proxy,
         Section::Env,
+        Section::Logs,
     ];
 
     pub fn label(self) -> &'static str {
@@ -34,6 +37,7 @@ impl Section {
             Section::Opencode => "Провайдеры",
             Section::Proxy => "Прокси (nginx)",
             Section::Env => "Рабочий каталог",
+            Section::Logs => "Логи",
         }
     }
 
@@ -44,6 +48,7 @@ impl Section {
             Section::Opencode => "П",
             Section::Proxy => "P",
             Section::Env => "К",
+            Section::Logs => "L",
         }
     }
 
@@ -54,6 +59,7 @@ impl Section {
             Section::Opencode => "Модели и доступ",
             Section::Proxy => "Маршруты и порты",
             Section::Env => "Проект и хранилище",
+            Section::Logs => "Журнал приложения",
         }
     }
 
@@ -64,6 +70,7 @@ impl Section {
             Section::Opencode => "Провайдеры",
             Section::Proxy => "nginx и маршруты",
             Section::Env => "Рабочий каталог",
+            Section::Logs => "Логи приложения",
         }
     }
 
@@ -78,9 +85,13 @@ impl Section {
             Section::Opencode => "Провайдеры, модели и правила доступа агента в одном месте.",
             Section::Proxy => "Порты на хосте, адреса upstream и заголовки, которые видит сервер.",
             Section::Env => "",
+            Section::Logs => "Журнал действий приложения и фоновых задач.",
         }
     }
 }
+
+/// Сколько последних байт журнала показывать на странице логов.
+const LOG_VIEW_BYTES: usize = 256 * 1024;
 
 #[derive(Clone, Debug)]
 pub struct Toast {
@@ -98,6 +109,7 @@ pub struct State {
     pub proxy: ProxyPage,
     pub env: EnvPage,
     pub docker: DockerPage,
+    pub logs: LogsPage,
     /// Пользовательские настройки приложения (не проекта): недавние каталоги.
     pub settings: AppSettings,
     pub toast: Option<Toast>,
@@ -125,13 +137,112 @@ impl State {
             proxy: ProxyPage::default(),
             env: EnvPage::default(),
             docker: DockerPage::default(),
+            logs: LogsPage::new(Self::initial_log_path()),
             settings: AppSettings::load(),
             toast: None,
             pending_discard: false,
             pending_forget_workspace: None,
         };
+        state.log_info(format!(
+            "Запуск OpenCode Sandbox v{}",
+            env!("CARGO_PKG_VERSION")
+        ));
         state.load_all(true);
+        state.refresh_logs();
         state
+    }
+
+    /// В обычном запуске журнал лежит в `~/.opencode-sandbox/logs/app.log`.
+    /// Тесты пишут в собственный временный файл, чтобы не трогать журнал
+    /// пользователя и не мешать друг другу.
+    fn initial_log_path() -> PathBuf {
+        #[cfg(test)]
+        {
+            use std::sync::atomic::{AtomicU32, Ordering};
+            static NEXT: AtomicU32 = AtomicU32::new(0);
+            let index = NEXT.fetch_add(1, Ordering::Relaxed);
+            std::env::temp_dir().join(format!(
+                "ocbox-state-log-{}-{index}.log",
+                std::process::id()
+            ))
+        }
+        #[cfg(not(test))]
+        {
+            ocbox_core::default_log_file()
+        }
+    }
+
+    fn app_log(&self) -> AppLog {
+        AppLog::new(self.logs.path.clone())
+    }
+
+    pub fn log_info(&self, message: impl AsRef<str>) {
+        self.app_log().info(message);
+    }
+
+    pub fn log_warn(&self, message: impl AsRef<str>) {
+        self.app_log().warn(message);
+    }
+
+    pub fn log_error(&self, message: impl AsRef<str>) {
+        self.app_log().error(message);
+    }
+
+    /// Переключает раздел; при входе в «Логи» перечитывает журнал с диска.
+    pub fn open_section(&mut self, section: Section) {
+        self.section = section;
+        self.toast = None;
+        if section == Section::Logs {
+            self.refresh_logs();
+        }
+    }
+
+    /// Заново читает хвост журнала приложения для страницы «Логи».
+    pub fn refresh_logs(&mut self) {
+        match self.app_log().read_tail(LOG_VIEW_BYTES) {
+            Ok(text) => {
+                self.logs.edit = form_text(&text);
+                self.logs.error = None;
+            }
+            Err(error) => {
+                self.logs.error = Some(error.to_string());
+            }
+        }
+    }
+
+    /// Применяет результат `docker compose ps` и пишет в журнал только смену
+    /// состояния, чтобы опрос раз в три секунды не засорял лог.
+    fn apply_ps(&mut self, result: PsResult) {
+        let previous_error = self.docker.error.clone();
+        let previous_containers = self.docker.containers.clone();
+        self.docker.apply(result);
+        if self.docker.error != previous_error {
+            match &self.docker.error {
+                Some(error) => self.log_warn(format!("Docker недоступен: {error}")),
+                None => self.log_info("Docker снова доступен"),
+            }
+        } else if self.docker.error.is_none() && self.docker.containers != previous_containers {
+            self.log_info(format!("Docker: {}", self.containers_summary()));
+        }
+    }
+
+    fn containers_summary(&self) -> String {
+        if self.docker.containers.is_empty() {
+            return "контейнеры не созданы".into();
+        }
+        self.docker
+            .containers
+            .iter()
+            .map(|container| {
+                let name = if container.service.is_empty() {
+                    &container.name
+                } else {
+                    &container.service
+                };
+                format!("{name}={}", container.state)
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
     }
 
     pub fn any_dirty(&self) -> bool {
@@ -143,7 +254,7 @@ impl State {
             Section::Opencode => self.models.dirty,
             Section::Proxy => self.proxy.dirty,
             Section::Env => self.env.dirty,
-            _ => false,
+            Section::Overview | Section::Docker | Section::Logs => false,
         }
     }
 
@@ -160,16 +271,29 @@ impl State {
             Ok(layout) => {
                 if ensure {
                     if let Err(error) = layout.ensure_ready() {
+                        self.log_error(format!("Подготовка проекта: {error}"));
                         self.set_toast(error.to_string(), false);
                     }
                 }
                 self.project_label = layout.display_path();
+                self.log_info(format!("Проект: {}", self.project_label));
                 self.layout = Some(layout.clone());
                 self.models.load(&layout);
                 self.proxy.load(&layout);
                 self.env.load(&layout);
+                let errors = [
+                    ("opencode.json", self.models.load_error.as_deref()),
+                    ("nginx-proxy.conf", self.proxy.load_error.as_deref()),
+                    (".env", self.env.load_error.as_deref()),
+                ];
+                for (name, error) in errors {
+                    if let Some(error) = error {
+                        self.log_error(format!("{name}: {error}"));
+                    }
+                }
             }
             Err(error) => {
+                self.log_error(format!("Каталог проекта не найден: {error}"));
                 self.set_toast(error.to_string(), false);
             }
         }
@@ -178,6 +302,7 @@ impl State {
     /// Re-reads every file, but never silently throws away unsaved edits.
     pub fn reload_configs(&mut self) {
         if self.any_dirty() {
+            self.log_warn("Перечитывание отложено: есть несохранённые изменения");
             self.set_toast(
                 "Есть несохранённые изменения — сохраните или отмените их",
                 false,
@@ -185,6 +310,7 @@ impl State {
             return;
         }
         self.reload_from_disk();
+        self.log_info("Файлы перечитаны с диска");
         self.set_toast("Файлы перечитаны с диска", true);
     }
 
@@ -192,6 +318,7 @@ impl State {
     pub fn discard_changes(&mut self) {
         self.pending_discard = false;
         self.reload_from_disk();
+        self.log_info("Несохранённые изменения отменены");
         self.set_toast("Несохранённые изменения отменены", true);
     }
 
@@ -226,25 +353,42 @@ impl State {
         let mut warnings = Vec::new();
         if self.models.dirty {
             match self.models.save() {
-                Ok(()) => saved.push("opencode.json"),
-                Err(error) => errors.push(error),
+                Ok(()) => {
+                    saved.push("opencode.json");
+                    self.log_info("Сохранён opencode.json");
+                }
+                Err(error) => {
+                    self.log_error(format!("Не удалось сохранить opencode.json: {error}"));
+                    errors.push(error);
+                }
             }
         }
         if self.proxy.dirty {
             match self.proxy.save() {
-                Ok(()) => saved.push("nginx-proxy.conf"),
-                Err(error) => errors.push(error),
+                Ok(()) => {
+                    saved.push("nginx-proxy.conf");
+                    self.log_info("Сохранён nginx-proxy.conf");
+                }
+                Err(error) => {
+                    self.log_error(format!("Не удалось сохранить nginx-proxy.conf: {error}"));
+                    errors.push(error);
+                }
             }
         }
         if self.env.dirty {
             match self.env.save() {
                 Ok(()) => {
                     saved.push(".env");
+                    self.log_info("Сохранён .env");
                     if let Err(error) = self.remember_workspace() {
+                        self.log_warn(format!("Настройки: {error}"));
                         warnings.push(error);
                     }
                 }
-                Err(error) => errors.push(error),
+                Err(error) => {
+                    self.log_error(format!("Не удалось сохранить .env: {error}"));
+                    errors.push(error);
+                }
             }
         }
         if !errors.is_empty() {
@@ -274,7 +418,9 @@ impl State {
         }
         self.settings
             .save()
-            .map_err(|error| format!("каталог не запомнен: {error}"))
+            .map_err(|error| format!("каталог не запомнен: {error}"))?;
+        self.log_info(format!("Запомнен рабочий каталог: {}", short_path(&path)));
+        Ok(())
     }
 
     /// Подтверждает удаление каталога из окна «Убрать каталог?».
@@ -290,8 +436,12 @@ impl State {
             return;
         }
         match self.settings.save() {
-            Ok(()) => self.set_toast("Каталог убран из ранее выбранных", true),
+            Ok(()) => {
+                self.log_info("Каталог убран из ранее выбранных");
+                self.set_toast("Каталог убран из ранее выбранных", true)
+            }
             Err(error) => {
+                self.log_error(format!("Не удалось сохранить настройки: {error}"));
                 self.set_toast(format!("Не удалось сохранить настройки: {error}"), false)
             }
         }
@@ -340,7 +490,7 @@ impl State {
                     let changed = state.docker.containers != result.containers
                         || state.docker.error != result.error;
                     if changed {
-                        state.docker.apply(result);
+                        state.apply_ps(result);
                         tx.instant();
                     }
                     changed
@@ -359,6 +509,7 @@ impl State {
         if let Some(password) = self.docker.password.clone() {
             let url = ocbox_core::ui_url(Some(&password));
             let _ = tx.open_url(&url);
+            self.log_info("Открыт UI opencode с автовходом");
             self.set_toast("UI открыт с автовходом", true);
             return;
         }
@@ -373,6 +524,7 @@ impl State {
             return;
         };
 
+        self.log_info("Поиск пароля UI и открытие в браузере");
         self.set_toast("Ищу пароль и открываю UI…", true);
         let task = rune::task::spawn("ocbox open ui", move || {
             let result = DockerService::new(layout).logs_both(500);
@@ -381,6 +533,7 @@ impl State {
                 let found = password.is_some();
                 if let Some(password) = password {
                     state.docker.password = Some(password);
+                    state.log_info("Пароль UI найден в логах контейнеров");
                 }
                 let url = ocbox_core::ui_url(state.docker.password.as_deref());
                 let _ = tx.open_url(&url);
@@ -414,7 +567,7 @@ impl State {
             let result = DockerService::new(layout).ps();
             handle.update(move |state, tx| {
                 state.docker.loading = false;
-                state.docker.apply(result);
+                state.apply_ps(result);
                 tx.instant();
             });
         })
@@ -449,6 +602,7 @@ impl State {
             self.docker.password = None;
         }
         let label = action.label();
+        self.log_info(format!("Docker: {label} — запуск"));
         rune::task::spawn("ocbox docker action", move || {
             let service = DockerService::new(layout.clone());
             let result = match action {
@@ -475,15 +629,19 @@ impl State {
                 None
             };
             let ps = service.ps();
+            let command_line = result.command_line();
             handle.update(move |state, tx| {
                 state.docker.busy = None;
-                state.docker.apply(ps);
+                state.apply_ps(ps);
                 if let Some(logs) = logs {
+                    let lines = logs.lines().count();
+                    state.log_info(format!("{label}: прочитано строк — {lines}"));
                     state.docker.logs = logs;
                     state.docker.logs_visible = true;
                 }
                 if let Some(password) = password {
                     state.docker.password = Some(password);
+                    state.log_info("Пароль UI найден в логах контейнеров");
                 }
                 let command_ok = result.ok();
                 let failure = || {
@@ -499,6 +657,29 @@ impl State {
                 } else {
                     failure()
                 };
+                if command_ok {
+                    state.log_info(format!("Docker: {label}: готово"));
+                } else {
+                    // Вывод «логов» и поиска пароля содержит пароль UI —
+                    // в журнал приложения его не переносим.
+                    let sensitive = matches!(action, DockerAction::Logs | DockerAction::Password);
+                    let mut message = format!(
+                        "Docker: {label}: ошибка (код {}), команда: {command_line}",
+                        result.exit_code
+                    );
+                    if !sensitive {
+                        let output = result.output.trim();
+                        if !output.is_empty() {
+                            let clipped: String = output.chars().take(4000).collect();
+                            message.push('\n');
+                            message.push_str(&clipped);
+                            if output.chars().count() > 4000 {
+                                message.push_str("\n… вывод обрезан");
+                            }
+                        }
+                    }
+                    state.log_error(message);
+                }
                 state.docker.result = Some((text.clone(), command_ok));
                 state.set_toast(text, command_ok);
                 tx.instant();
@@ -532,6 +713,11 @@ impl State {
             return;
         }
         self.models.providers[index].remote = RemoteModels::Loading;
+        let logged_url = url.clone();
+        self.log_info(format!(
+            "Запрос списка моделей: {}",
+            self.models.provider_label(index)
+        ));
         rune::task::spawn("ocbox models list", move || {
             let result = DockerService::new(layout).fetch_models(&url);
             let outcome = if result.ok() {
@@ -540,20 +726,40 @@ impl State {
                 Err(fetch_error(&result))
             };
             handle.update(move |state, tx| {
-                let Some(provider) = state.models.providers.get_mut(index) else {
-                    return;
+                let (toast, ok, log_line) = {
+                    let Some(provider) = state.models.providers.get_mut(index) else {
+                        return;
+                    };
+                    match outcome {
+                        Ok(models) => {
+                            let count = models.len();
+                            provider.remote = RemoteModels::Loaded(models);
+                            (
+                                format!("Сервер вернул моделей: {count}"),
+                                true,
+                                format!(
+                                    "Список моделей получен: {count} (запрос: {logged_url})"
+                                ),
+                            )
+                        }
+                        Err(message) => {
+                            provider.remote = RemoteModels::Failed(message.clone());
+                            (
+                                format!("Список моделей: {message}"),
+                                false,
+                                format!(
+                                    "Список моделей: {message} (запрос: {logged_url})"
+                                ),
+                            )
+                        }
+                    }
                 };
-                match outcome {
-                    Ok(models) => {
-                        let count = models.len();
-                        provider.remote = RemoteModels::Loaded(models);
-                        state.set_toast(format!("Сервер вернул моделей: {count}"), true);
-                    }
-                    Err(message) => {
-                        provider.remote = RemoteModels::Failed(message.clone());
-                        state.set_toast(format!("Список моделей: {message}"), false);
-                    }
+                if ok {
+                    state.log_info(log_line);
+                } else {
+                    state.log_error(log_line);
                 }
+                state.set_toast(toast, ok);
                 tx.instant();
             });
         })
@@ -567,7 +773,7 @@ impl crate::ui::PageDirty for State {
             Section::Opencode => self.models.dirty = true,
             Section::Proxy => self.proxy.dirty = true,
             Section::Env => self.env.dirty = true,
-            Section::Overview | Section::Docker => {}
+            Section::Overview | Section::Docker | Section::Logs => {}
         }
     }
 }
@@ -1545,6 +1751,29 @@ impl EnvPage {
     }
 }
 
+// ----------------------------------------------------------------------- logs
+
+/// Страница журнала приложения: путь к файлу и последние записи.
+pub struct LogsPage {
+    pub path: PathBuf,
+    pub edit: TextEdit,
+    pub error: Option<String>,
+}
+
+impl LogsPage {
+    pub fn new(path: PathBuf) -> Self {
+        Self {
+            path,
+            edit: form_text(""),
+            error: None,
+        }
+    }
+
+    pub fn display_path(&self) -> String {
+        short_path(&self.path)
+    }
+}
+
 // --------------------------------------------------------------------- docker
 
 #[derive(Default)]
@@ -1928,6 +2157,7 @@ mod tests {
             proxy: ProxyPage::default(),
             env: EnvPage::default(),
             docker: DockerPage::default(),
+            logs: LogsPage::new(State::initial_log_path()),
             settings: AppSettings::load_from(&settings_path),
             toast: None,
             pending_discard: false,

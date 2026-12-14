@@ -64,6 +64,7 @@ fn main() {
             ("models", |s| s.section = Section::Opencode),
             ("proxy", |s| s.section = Section::Proxy),
             ("env", |s| s.section = Section::Env),
+            ("logs", |s| s.open_section(Section::Logs)),
             ("light", |s| {
                 demo_containers(s);
                 s.dark = false;
@@ -112,8 +113,7 @@ fn main() {
             for (index, section) in Section::ALL.iter().enumerate() {
                 let digit = char::from_digit(index as u32 + 1, 10).unwrap_or('1');
                 if event.is_command(digit) {
-                    state.section = *section;
-                    state.toast = None;
+                    state.open_section(*section);
                     return true;
                 }
             }
@@ -144,6 +144,36 @@ mod tests {
         rt.pointer_up(x, y);
         rt.frame(0.0);
         assert_eq!(rt.state.section, Section::Docker);
+    }
+
+    #[test]
+    fn logs_page_shows_journal_and_copies_it() {
+        let mut rt = runtime();
+        ocbox_core::AppLog::new(rt.state.logs.path.clone()).info("Проверочная запись журнала");
+        rt.frame(0.0);
+        let (x, y) = rt.find("nav-L").expect("пункт меню «Логи»");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.0);
+
+        assert_eq!(rt.state.section, Section::Logs);
+        assert!(
+            rt.state.logs.edit.text.contains("Проверочная запись журнала"),
+            "страница показывает свежие записи журнала"
+        );
+        let expected = rt.state.logs.edit.text.clone();
+        let clipboard = rune::clipboard::memory();
+        rt.use_clipboard(&clipboard);
+        rt.frame(0.0);
+
+        rt.click_by_role("button", "Скопировать");
+        rt.frame(0.0);
+
+        assert_eq!(
+            clipboard.text().as_deref().map(String::as_str),
+            Some(expected.as_str()),
+            "журнал целиком уходит в буфер обмена"
+        );
     }
 
     #[test]

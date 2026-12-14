@@ -169,15 +169,23 @@ fn free_models_toggle(s: &State, t: Theme) -> El {
             |s: &mut State| {
                 let visible = !s.env.free_models_visible();
                 match s.env.set_free_models_visible(visible) {
-                    Ok(()) => s.set_toast(
-                        if visible {
-                            "Бесплатные модели OpenCode включены — пересоздайте opencode в разделе Docker"
+                    Ok(()) => {
+                        s.log_info(if visible {
+                            "Бесплатные модели OpenCode включены"
                         } else {
-                            "Бесплатные модели OpenCode скрыты — пересоздайте opencode в разделе Docker"
-                        },
-                        true,
-                    ),
+                            "Бесплатные модели OpenCode скрыты"
+                        });
+                        s.set_toast(
+                            if visible {
+                                "Бесплатные модели OpenCode включены — пересоздайте opencode в разделе Docker"
+                            } else {
+                                "Бесплатные модели OpenCode скрыты — пересоздайте opencode в разделе Docker"
+                            },
+                            true,
+                        )
+                    }
                     Err(error) => {
+                        s.log_error(format!("Не удалось сохранить .env: {error}"));
                         s.set_toast(format!("Не удалось сохранить .env: {error}"), false)
                     }
                 }

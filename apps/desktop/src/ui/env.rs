@@ -79,9 +79,11 @@ fn workspace_card(s: &State, t: Theme) -> El {
                             }
                             Ok(None) => {}
                             Err(error) => {
-                                s.env.error = Some(format!(
+                                let message = format!(
                                     "Не удалось открыть выбор каталога: {error}"
-                                ));
+                                );
+                                s.log_error(&message);
+                                s.env.error = Some(message);
                             }
                         });
                     },
@@ -95,7 +97,10 @@ fn workspace_card(s: &State, t: Theme) -> El {
                         Ok(()) => {
                             s.set_toast("Рабочий каталог сброшен к значению по умолчанию", true)
                         }
-                        Err(error) => s.env.error = Some(error),
+                        Err(error) => {
+                            s.log_error(format!("Сброс рабочего каталога: {error}"));
+                            s.env.error = Some(error);
+                        }
                     },
                 ))
                 .child(

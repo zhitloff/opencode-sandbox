@@ -22,10 +22,12 @@ opencode работает в Docker с изолированной сетью, а
   сложных случаев.
 - **Прокси** — серверы и location с человеческими подписями и переключателями
   HTTP/1.1 и буферизации; `nginx.conf` доступен целиком.
-- **.env** — отдельная карточка рабочего каталога с проверкой существования и
+- **Рабочий каталог** — отдельная карточка `.env` с проверкой существования и
   аккуратный список переменных.
+- **Логи** — журнал действий приложения и фоновых задач: просмотр, обновление и
+  копирование целиком в буфер обмена.
 - Тёмная и светлая темы в стиле VS Code (Dark+ и Light+), спокойные акценты, строка состояния с последним
-  сообщением, `⌘/Ctrl + S` для сохранения и `⌘/Ctrl + 1…5` для разделов.
+  сообщением, `⌘/Ctrl + S` для сохранения и `⌘/Ctrl + 1…6` для разделов.
 
 Слева — навигация, сверху — заголовок раздела и сохранение, снизу — статус.
 Всё, что можно проверить до запуска, показывается подсказками, а не молчаливыми
@@ -39,11 +41,12 @@ opencode-sandbox/
 │   └── src/
 │       ├── main.rs         # AppSpec, сцены для headless-снимков
 │       ├── state.rs        # состояние, загрузка/сохранение, фоновые задачи
-│       └── ui/             # оболочка и страницы (обзор, docker, opencode, прокси, .env)
+│       └── ui/             # оболочка и страницы (обзор, docker, opencode, прокси, .env, логи)
 ├── crates/ocbox-core/      # ядро без UI
 │   └── src/
 │       ├── config.rs       # ProjectLayout, FileIo, встроенные шаблоны
 │       ├── env.rs          # .env с комментариями и пустыми строками
+│       ├── logging.rs      # журнал приложения в ~/.opencode-sandbox/logs
 │       ├── nginx/          # лексер, парсер, принтер и view-модели nginx
 │       ├── opencode.rs     # opencode.json поверх serde_json (неизвестные ключи живут)
 │       └── docker.rs       # docker compose, ps, логи, EnvironmentState, пароль
@@ -74,6 +77,9 @@ cargo run -p opencode-sandbox
 opencode (`OPENCODE_CONFIG`, `OPENCODE_DATA`) тоже создаются автоматически.
 `opencode.json` приложения лежит в `~/.opencode-sandbox/opencode-config/` и при
 первом запуске создаётся из шаблона `docker-opencode/opencode.json`.
+
+Журнал приложения пишется в `~/.opencode-sandbox/logs/app.log` (при размере
+больше 1 МБ ротируется в `app.log.1`) и открывается в разделе «Логи».
 
 ## Сборка для macOS
 
@@ -130,6 +136,7 @@ cargo run -p opencode-sandbox -- --snap /tmp/models.png   --scene models   --set
 cargo run -p opencode-sandbox -- --snap /tmp/rules.png    --scene rules    --settle
 cargo run -p opencode-sandbox -- --snap /tmp/proxy.png    --scene proxy    --settle
 cargo run -p opencode-sandbox -- --snap /tmp/env.png      --scene env      --settle
+cargo run -p opencode-sandbox -- --snap /tmp/logs.png     --scene logs     --settle
 cargo run -p opencode-sandbox -- --snap /tmp/light.png    --scene light    --settle
 cargo run -p opencode-sandbox -- --snap /tmp/raw.png      --scene raw      --settle
 ```
