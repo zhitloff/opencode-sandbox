@@ -77,6 +77,8 @@ fn file_name(path: &Path) -> String {
 /// Files the app expects in the managed project (relative to its root).
 pub const TEMPLATE_FILES: &[&str] = &[
     "docker-compose.yml",
+    "Dockerfile",
+    ".dockerignore",
     "nginx-proxy.conf",
     "opencode.json",
     ".env.example",
@@ -95,6 +97,14 @@ fn templates() -> &'static [Template] {
         Template {
             name: "docker-compose.yml",
             bytes: include_bytes!("../../../docker-opencode/docker-compose.yml"),
+        },
+        Template {
+            name: "Dockerfile",
+            bytes: include_bytes!("../../../docker-opencode/Dockerfile"),
+        },
+        Template {
+            name: ".dockerignore",
+            bytes: include_bytes!("../../../docker-opencode/.dockerignore"),
         },
         Template {
             name: "nginx-proxy.conf",
@@ -484,6 +494,49 @@ mod tests {
     fn templates_cover_every_expected_file() {
         let names: Vec<&str> = templates().iter().map(|template| template.name).collect();
         assert_eq!(names, TEMPLATE_FILES);
+    }
+
+    #[test]
+    fn ensure_ready_restores_missing_dockerfile() {
+        let dir = std::env::temp_dir().join(format!(
+            "ocbox-config-dockerfile-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let layout = ProjectLayout::new(dir.clone());
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            layout.env_file(),
+            format!(
+                "WORKSPACE={}\nOPENCODE_CONFIG={}\nOPENCODE_DATA={}\n",
+                dir.join("workspace").display(),
+                dir.join("config").display(),
+                dir.join("data").display(),
+            ),
+        )
+        .unwrap();
+
+        layout.ensure_ready().unwrap();
+        let dockerfile = dir.join("Dockerfile");
+        assert_eq!(
+            FileIo::read(&dockerfile).unwrap(),
+            include_str!("../../../docker-opencode/Dockerfile"),
+            "Dockerfile разворачивается из шаблона"
+        );
+        assert!(dir.join(".dockerignore").is_file());
+
+        // Имитируем обновление со старой версии, где Dockerfile не был встроен.
+        std::fs::remove_file(&dockerfile).unwrap();
+        layout.ensure_ready().unwrap();
+        assert_eq!(
+            FileIo::read(&dockerfile).unwrap(),
+            include_str!("../../../docker-opencode/Dockerfile"),
+            "недостающий Dockerfile досоздаётся при следующем запуске"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
