@@ -683,8 +683,9 @@ mod tests {
         rt.frame(0.0);
 
         assert!(rt.state.env.free_models_visible());
-        assert!(
+        assert_eq!(
             rt.state.models.pending_free_models_restart,
+            Some(false),
             "после переключения спрашиваем подтверждение перезапуска"
         );
         assert!(
@@ -696,7 +697,7 @@ mod tests {
 
         rt.click_by_role_in("free-models-restart-dialog", "button", "Позже");
         rt.frame(0.0);
-        assert!(!rt.state.models.pending_free_models_restart);
+        assert!(rt.state.models.pending_free_models_restart.is_none());
         assert!(rt.find("free-models-restart-dialog").is_none());
         assert!(
             rt.state
@@ -704,6 +705,47 @@ mod tests {
                 .as_ref()
                 .is_some_and(|toast| toast.text.contains("перезапустите opencode")),
             "после «Позже» остаётся напоминание перезапустить opencode"
+        );
+    }
+
+    #[test]
+    fn cancelling_free_models_toggle_restores_env() {
+        let mut rt = runtime();
+        rt.state.section = Section::Opencode;
+        rt.state.models.tab = OpencodeTab::Models;
+        rt.state.models.mode = EditorMode::Form;
+
+        let dir = std::env::temp_dir().join(format!(
+            "ocbox-free-models-cancel-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let layout = ocbox_core::ProjectLayout::new(dir);
+        std::fs::write(layout.env_file(), "WORKSPACE=/tmp/project\n").unwrap();
+        rt.state.env.load(&layout);
+        rt.frame(0.0);
+
+        let (x, y) = rt
+            .find("free-models-toggle")
+            .expect("переключатель бесплатных моделей");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.0);
+        assert!(rt.state.env.free_models_visible());
+
+        rt.click_by_role_in("free-models-restart-dialog", "button", "Отмена");
+        rt.frame(0.0);
+        assert!(!rt.state.env.free_models_visible());
+        assert!(rt.state.models.pending_free_models_restart.is_none());
+        assert!(rt.find("free-models-restart-dialog").is_none());
+        let text = std::fs::read_to_string(layout.env_file()).unwrap();
+        assert!(text.contains("OPENCODE_DISABLE_FREE_MODELS=1"));
+        assert!(
+            rt.state
+                .toast
+                .as_ref()
+                .is_some_and(|toast| toast.text.contains("отменено"))
         );
     }
 
@@ -731,7 +773,7 @@ mod tests {
         rt.pointer_down(x, y);
         rt.pointer_up(x, y);
         rt.frame(0.0);
-        assert!(rt.state.models.pending_free_models_restart);
+        assert!(rt.state.models.pending_free_models_restart.is_some());
 
         rt.click_by_role_in(
             "free-models-restart-dialog",
@@ -739,7 +781,7 @@ mod tests {
             "Перезапустить opencode",
         );
         rt.frame(0.0);
-        assert!(!rt.state.models.pending_free_models_restart);
+        assert!(rt.state.models.pending_free_models_restart.is_none());
         assert!(rt.find("free-models-restart-dialog").is_none());
     }
 

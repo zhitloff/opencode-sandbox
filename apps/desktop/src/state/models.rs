@@ -46,7 +46,8 @@ pub struct ModelsPage {
     /// Удаление ждёт подтверждения в модальном окне.
     pub pending_delete: Option<DeleteTarget>,
     /// Переключатель бесплатных моделей ждёт подтверждения перезапуска opencode.
-    pub pending_free_models_restart: bool,
+    /// Хранит прежнее значение, чтобы «Отмена» вернула переключатель назад.
+    pub pending_free_models_restart: Option<bool>,
     /// Провайдер, у которого раскрыт список пакетов.
     pub package_open: Option<usize>,
 }
@@ -267,7 +268,7 @@ impl ModelsPage {
     pub fn load(&mut self, layout: &ProjectLayout) {
         self.layout = Some(layout.clone());
         self.pending_delete = None;
-        self.pending_free_models_restart = false;
+        self.pending_free_models_restart = None;
         let path = layout.opencode_json();
         let text = match FileIo::read(&path) {
             Ok(text) => text,

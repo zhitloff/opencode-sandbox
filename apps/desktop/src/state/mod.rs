@@ -324,10 +324,9 @@ impl State {
     /// Закрывает окно «Перезапустить opencode?» без перезапуска и напоминает,
     /// что настройка вступит в силу после пересоздания контейнера.
     pub fn dismiss_free_models_restart(&mut self) {
-        if !self.models.pending_free_models_restart {
+        if self.models.pending_free_models_restart.take().is_none() {
             return;
         }
-        self.models.pending_free_models_restart = false;
         self.set_toast(
             if self.env.free_models_visible() {
                 "Бесплатные модели OpenCode включены — перезапустите opencode в разделе Docker"
@@ -338,9 +337,27 @@ impl State {
         );
     }
 
+    /// Отменяет переключение бесплатных моделей и возвращает прежнее значение в `.env`.
+    pub fn cancel_free_models_restart(&mut self) {
+        let Some(previous) = self.models.pending_free_models_restart.take() else {
+            return;
+        };
+        match self.env.set_free_models_visible(previous) {
+            Ok(()) => {
+                self.log_info("Переключение бесплатных моделей OpenCode отменено");
+                self.set_toast("Переключение бесплатных моделей OpenCode отменено", true);
+            }
+            Err(error) => {
+                let message = format!("Не удалось вернуть настройку .env: {error}");
+                self.log_error(&message);
+                self.set_toast(message, false);
+            }
+        }
+    }
+
     /// Подтверждает перезапуск: пересоздаёт opencode, чтобы он перечитал `.env`.
     pub fn confirm_free_models_restart(&mut self) {
-        self.models.pending_free_models_restart = false;
+        self.models.pending_free_models_restart = None;
         self.start_action(DockerAction::RestartOpencode);
     }
 

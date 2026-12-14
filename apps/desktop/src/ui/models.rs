@@ -167,7 +167,8 @@ fn free_models_toggle(s: &State, t: Theme) -> El {
             visible,
             true,
             |s: &mut State| {
-                let visible = !s.env.free_models_visible();
+                let previous = s.env.free_models_visible();
+                let visible = !previous;
                 match s.env.set_free_models_visible(visible) {
                     Ok(()) => {
                         s.log_info(if visible {
@@ -175,7 +176,7 @@ fn free_models_toggle(s: &State, t: Theme) -> El {
                         } else {
                             "Бесплатные модели OpenCode скрыты"
                         });
-                        s.models.pending_free_models_restart = true;
+                        s.models.pending_free_models_restart = Some(previous);
                     }
                     Err(error) => {
                         s.log_error(format!("Не удалось сохранить .env: {error}"));
@@ -755,9 +756,7 @@ fn model_table_row(
 
 /// Окно подтверждения перезапуска opencode после переключения бесплатных моделей.
 pub fn free_models_restart_dialog(s: &State, t: Theme) -> Option<El> {
-    if !s.models.pending_free_models_restart {
-        return None;
-    }
+    s.models.pending_free_models_restart?;
     let visible = s.env.free_models_visible();
     let message = format!(
         "{} — настройка сохранена в .env. Чтобы изменение применилось, контейнер opencode нужно пересоздать. Перезапустить его сейчас?",
@@ -773,6 +772,9 @@ pub fn free_models_restart_dialog(s: &State, t: Theme) -> Option<El> {
         "Перезапустить opencode?",
         &message,
         [
+            button("Отмена", ButtonKind::Secondary, true, t, |s: &mut State| {
+                s.cancel_free_models_restart();
+            }),
             button("Позже", ButtonKind::Secondary, true, t, |s: &mut State| {
                 s.dismiss_free_models_restart();
             }),
