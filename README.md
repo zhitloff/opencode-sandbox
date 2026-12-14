@@ -6,8 +6,10 @@
 
 **OpenCode Sandbox** — настольное приложение для запуска и настройки
 [opencode](https://opencode.ai) в Docker. Оно само создаёт рабочее окружение из
-встроенных шаблонов, помогает настроить прокси для моделей (в том числе
-локальных через LM Studio), раздаёт доступ к API-ключам и следит за
+встроенных шаблонов, помогает настроить прокси для моделей (в том числе локальных через
+[LM Studio](https://lmstudio.ai/), [BigMoeOnEdge](https://github.com/Helldez/BigMoeOnEdge),
+[Magnitude](https://github.com/magnitudedev/magnitude), [Splash](https://github.com/incoai/splash)
+и подобных), раздаёт доступ к API-ключам и следит за
 контейнерами. Агент при этом работает в изолированной Docker-сети: наружу
 смотрит только nginx-прокси, а не сам opencode.
 
