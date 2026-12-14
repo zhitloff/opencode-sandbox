@@ -84,6 +84,8 @@ pub const TEMPLATE_FILES: &[&str] = &[
     ".env.example",
     "README.md",
     "opencode.md",
+    "update-opencode.sh",
+    "migrate-storage.sh",
     "workspace/README.md",
 ];
 
@@ -125,6 +127,14 @@ fn templates() -> &'static [Template] {
         Template {
             name: "opencode.md",
             bytes: include_bytes!("../../../docker-opencode/opencode.md"),
+        },
+        Template {
+            name: "update-opencode.sh",
+            bytes: include_bytes!("../../../docker-opencode/update-opencode.sh"),
+        },
+        Template {
+            name: "migrate-storage.sh",
+            bytes: include_bytes!("../../../docker-opencode/migrate-storage.sh"),
         },
         Template {
             name: "workspace/README.md",
@@ -181,7 +191,7 @@ impl ProjectLayout {
         for template in templates() {
             let target = self.root.join(template.name);
             if !target.exists() {
-                write_bytes(&target, template.bytes)?;
+                write_template(&target, template)?;
             }
         }
         let env = self.env_file();
@@ -393,7 +403,7 @@ fn unpack_embedded_project() -> Result<ProjectLayout, ConfigError> {
     for template in templates() {
         let file = target.join(template.name);
         if !file.exists() {
-            write_bytes(&file, template.bytes)?;
+            write_template(&file, template)?;
         }
     }
     let env = target.join(".env");
@@ -403,6 +413,25 @@ fn unpack_embedded_project() -> Result<ProjectLayout, ConfigError> {
             .map_err(|e| ConfigError::new(format!("Не удалось создать {}: {e}", env.display())))?;
     }
     Ok(ProjectLayout::new(target))
+}
+
+fn write_template(path: &Path, template: &Template) -> Result<(), ConfigError> {
+    write_bytes(path, template.bytes)?;
+    if template.name.ends_with(".sh") {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).map_err(
+                |e| {
+                    ConfigError::new(format!(
+                        "Не удалось сделать исполняемым {}: {e}",
+                        path.display()
+                    ))
+                },
+            )?;
+        }
+    }
+    Ok(())
 }
 
 fn write_bytes(path: &Path, bytes: &[u8]) -> Result<(), ConfigError> {
@@ -527,6 +556,26 @@ mod tests {
             "Dockerfile разворачивается из шаблона"
         );
         assert!(dir.join(".dockerignore").is_file());
+        for script in ["update-opencode.sh", "migrate-storage.sh"] {
+            let path = dir.join(script);
+            assert_eq!(
+                FileIo::read(&path).unwrap(),
+                std::fs::read_to_string(
+                    Path::new(env!("CARGO_MANIFEST_DIR"))
+                        .join("../..")
+                        .join("docker-opencode")
+                        .join(script)
+                )
+                .unwrap(),
+                "{script} разворачивается из шаблона"
+            );
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+                assert_eq!(mode & 0o111, 0o111, "{script} должен быть исполняемым");
+            }
+        }
 
         // Имитируем обновление со старой версии, где Dockerfile не был встроен.
         std::fs::remove_file(&dockerfile).unwrap();
