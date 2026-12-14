@@ -1,6 +1,6 @@
 //! Workspace page: where the project is mounted into the container.
 
-use rune::tok::Theme;
+use crate::theme::Theme;
 use rune::{El, ScrollSpec, col, row, text};
 
 use crate::state::{State, short_path};
@@ -24,9 +24,9 @@ fn workspace_card(s: &State, t: Theme) -> El {
     let path = s.workspace_display();
     let default_hint = short_path(&ocbox_core::config::default_workspace_dir());
     let status = if exists {
-        pill(t, "Каталог найден", good())
+        pill(t, "Каталог найден", good(t))
     } else {
-        pill(t, "Каталог не найден", danger())
+        pill(t, "Каталог не найден", danger(t))
     };
     let mut card = card(t)
         .child(
@@ -121,7 +121,7 @@ fn workspace_card(s: &State, t: Theme) -> El {
             .child(
                 text(if exists { "●" } else { "○" })
                     .font(MONO)
-                    .color(if exists { good() } else { danger() }),
+                    .color(if exists { good(t) } else { danger(t) }),
             )
             .child(path_text(t, &path))
             .child(

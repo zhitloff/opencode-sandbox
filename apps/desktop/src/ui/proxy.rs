@@ -1,6 +1,6 @@
 //! Proxy page: nginx servers, locations and the raw config.
 
-use rune::tok::Theme;
+use crate::theme::Theme;
 use rune::{El, col, row, text};
 
 use crate::state::{DockerAction, EditorMode, LocationForm, ServerForm, State};
@@ -172,11 +172,11 @@ fn server_list(s: &State, t: Theme) -> El {
                 .padding(10.0)
                 .radius(9.0)
                 .fill(if selected {
-                    accent_soft()
+                    accent_soft(t)
                 } else {
                     t.control_track
                 })
-                .hover_fill(if selected { accent_soft() } else { t.hover })
+                .hover_fill(if selected { accent_soft(t) } else { t.hover })
                 .on_press(move |s: &mut State| s.proxy.selected = index)
                 .child(
                     col()
@@ -186,7 +186,7 @@ fn server_list(s: &State, t: Theme) -> El {
                         .child(
                             text(format!(":{}", server.listen.text.trim()))
                                 .font(SMALL)
-                                .color(if selected { accent() } else { t.text }),
+                                .color(if selected { accent_text(t) } else { t.text }),
                         )
                         .child(
                             text(target)
@@ -198,7 +198,7 @@ fn server_list(s: &State, t: Theme) -> El {
                 .child(pill(
                     t,
                     &format!("{}", server.locations.len()),
-                    if selected { accent() } else { t.text_secondary },
+                    if selected { accent_text(t) } else { t.text_secondary },
                 )),
         );
     }

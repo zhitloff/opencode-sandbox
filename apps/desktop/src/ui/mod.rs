@@ -7,10 +7,10 @@ mod models;
 mod overview;
 mod proxy;
 
-use rune::tok::{self, Theme};
 use rune::{Color, Cx, El, ScrollSpec, Shadow, col, el, row, text};
 
 use crate::state::{Section, State};
+use crate::theme::Theme;
 pub use components::PageDirty;
 use components::*;
 
@@ -23,7 +23,7 @@ const TITLEBAR_BAND: f32 = 28.0;
 const TITLEBAR_BAND: f32 = 0.0;
 
 pub fn view(s: &State, _cx: &mut Cx<State>) -> El {
-    let t = tok::theme(s.dark);
+    let t = Theme::current(s.dark);
     let page = row()
         .w_full()
         .h_full()
@@ -159,8 +159,8 @@ fn brand(s: &State, t: Theme) -> El {
             el().size(34.0, 34.0)
                 .radius(9.0)
                 .center()
-                .fill(accent())
-                .child(text("OC".to_string()).font(TINY).color(Color::WHITE)),
+                .fill(accent(t))
+                .child(text("OC".to_string()).font(TINY).color(t.on_accent)),
         )
         .child(
             col()
@@ -179,7 +179,7 @@ fn brand(s: &State, t: Theme) -> El {
         )
         .child(el().grow(1.0))
         .child(if s.any_dirty() {
-            el().size(7.0, 7.0).radius(4.0).fill(warn())
+            el().size(7.0, 7.0).radius(4.0).fill(warn(t))
         } else {
             el().size(7.0, 7.0)
         })
@@ -195,11 +195,11 @@ fn nav_item(s: &State, t: Theme, section: Section) -> El {
         .padding(8.0)
         .radius(9.0)
         .fill(if active {
-            accent_soft()
+            accent_soft(t)
         } else {
             Color::TRANSPARENT
         })
-        .hover_fill(if active { accent_soft() } else { t.hover })
+        .hover_fill(if active { accent_soft(t) } else { t.hover })
         .focusable(true)
         .role("tab")
         .key(format!("nav-{}", section.monogram()))
@@ -212,12 +212,12 @@ fn nav_item(s: &State, t: Theme, section: Section) -> El {
             el().size(26.0, 26.0)
                 .radius(7.0)
                 .center()
-                .fill(if active { accent() } else { t.control_track })
+                .fill(if active { accent(t) } else { t.control_track })
                 .child(
                     text(section.monogram().to_string())
                         .font(TINY)
                         .color(if active {
-                            Color::WHITE
+                            t.on_accent
                         } else {
                             t.text_secondary
                         }),
@@ -231,7 +231,7 @@ fn nav_item(s: &State, t: Theme, section: Section) -> El {
                 .child(
                     text(section.label().to_string())
                         .font(SMALL)
-                        .color(if active { accent() } else { t.text })
+                        .color(if active { accent_text(t) } else { t.text })
                         .truncate(),
                 )
                 .child(
@@ -242,7 +242,7 @@ fn nav_item(s: &State, t: Theme, section: Section) -> El {
                 ),
         );
     if dirty {
-        item = item.child(el().size(6.0, 6.0).radius(3.0).fill(warn()));
+        item = item.child(el().size(6.0, 6.0).radius(3.0).fill(warn(t)));
     }
     item
 }
@@ -268,11 +268,11 @@ fn footer(s: &State, t: Theme) -> El {
                     el().size(20.0, 20.0)
                         .radius(10.0)
                         .center()
-                        .fill(if s.dark { accent() } else { warn() })
+                        .fill(accent(t))
                         .child(
                             text(if s.dark { "D" } else { "L" }.to_string())
                                 .font(TINY)
-                                .color(Color::WHITE),
+                                .color(t.on_accent),
                         ),
                 )
                 .child(
@@ -327,7 +327,7 @@ fn header(s: &State, t: Theme) -> El {
             y: 2.0,
             blur: 18.0,
             spread: 0.0,
-            color: accent().alpha(0.5),
+            color: accent(t).alpha(0.5),
             inset: false,
         });
     }
@@ -388,14 +388,14 @@ fn header(s: &State, t: Theme) -> El {
 
 fn status_bar(s: &State, t: Theme) -> El {
     let (message, color) = match &s.toast {
-        Some(toast) if toast.ok => (toast.text.clone(), good()),
-        Some(toast) => (toast.text.clone(), danger()),
+        Some(toast) if toast.ok => (toast.text.clone(), good(t)),
+        Some(toast) => (toast.text.clone(), danger(t)),
         None if s.docker.busy.is_some() => (
             format!(
                 "Выполняется: {}…",
                 s.docker.busy.clone().unwrap_or_default()
             ),
-            warn(),
+            warn(t),
         ),
         None => (
             if s.docker.error.is_some() {
@@ -406,25 +406,25 @@ fn status_bar(s: &State, t: Theme) -> El {
                 "Готово".to_string()
             },
             if s.docker.error.is_some() {
-                danger()
+                danger(t)
             } else {
-                t.text_secondary
+                t.status_text
             },
         ),
     };
-    col().w_full().child(divider(t)).child(
+    col().w_full().child(
         row()
             .w_full()
             .h(32.0)
             .px(16.0)
             .gap(12.0)
             .center_y()
-            .fill(t.bg)
+            .fill(t.status_bg)
             .child(el().size(6.0, 6.0).radius(3.0).fill(color))
             .child(
                 text(message)
                     .font(TINY)
-                    .color(t.text_secondary)
+                    .color(t.status_text)
                     .shrink()
                     .truncate_middle(),
             )
@@ -445,12 +445,18 @@ fn status_bar(s: &State, t: Theme) -> El {
                     }
                 ))
                 .font(TINY)
-                .color(t.text_secondary),
+                .color(t.status_text),
             )
             .child(if s.toast.is_some() {
-                button("×", ButtonKind::Ghost, true, t, |s: &mut State| {
-                    s.toast = None
-                })
+                el().px(8.0)
+                    .py(2.0)
+                    .radius(4.0)
+                    .focusable(true)
+                    .role("button")
+                    .label("Закрыть сообщение")
+                    .hover_fill(t.status_text.alpha(0.2))
+                    .on_press(|s: &mut State| s.toast = None)
+                    .child(text("×".to_string()).font(SMALL).color(t.status_text))
             } else {
                 el().size(0.0, 0.0)
             }),

@@ -1,6 +1,6 @@
 //! Docker page: environment status, lifecycle actions, tools and logs.
 
-use rune::tok::Theme;
+use crate::theme::Theme;
 use rune::{El, ScrollSpec, col, el, row, text};
 
 use crate::state::{DockerAction, State};
@@ -10,11 +10,11 @@ pub fn view(s: &State, t: Theme) -> El {
     let state = s.docker.environment();
     let busy = s.docker.busy.is_some();
     let status_color = if s.docker.error.is_some() {
-        danger()
+        danger(t)
     } else if state.all_running {
-        good()
+        good(t)
     } else if state.any_running {
-        warn()
+        warn(t)
     } else {
         t.text_secondary
     };
@@ -135,11 +135,11 @@ pub fn view(s: &State, t: Theme) -> El {
     } else {
         for container in &s.docker.containers {
             let color = if container.running() {
-                good()
+                good(t)
             } else if container.state.eq_ignore_ascii_case("exited") {
                 t.text_secondary
             } else {
-                warn()
+                warn(t)
             };
             containers = containers.child(
                 row()
@@ -189,7 +189,7 @@ pub fn view(s: &State, t: Theme) -> El {
                         t,
                         &container.state,
                         if container.running() {
-                            good()
+                            good(t)
                         } else {
                             t.text_secondary
                         },
@@ -275,7 +275,7 @@ pub fn view(s: &State, t: Theme) -> El {
                 .gap(12.0)
                 .padding(10.0)
                 .radius(8.0)
-                .fill(accent_soft())
+                .fill(accent_soft(t))
                 .child(text("Пароль UI").font(TINY).color(t.text_secondary))
                 .child(
                     text(password.clone())

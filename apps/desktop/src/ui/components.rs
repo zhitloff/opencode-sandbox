@@ -1,7 +1,10 @@
 //! Small design-system helpers shared by every page.
 
-use rune::tok::{TextStyle, Theme};
-use rune::{Color, El, Shadow, TextEdit, col, el, row, text, text_input};
+use rune::Color;
+use rune::tok::TextStyle;
+use rune::{El, Shadow, TextEdit, col, el, row, text, text_input};
+
+use crate::theme::Theme;
 
 pub const HERO: TextStyle = TextStyle::new(28.0, 700.0);
 pub const H1: TextStyle = TextStyle::new(20.0, 650.0);
@@ -21,28 +24,31 @@ fn field_padding_y() -> f32 {
     ((FIELD_HEIGHT - 2.0 * FIELD_BORDER - BODY.line_px()) / 2.0).max(0.0)
 }
 
-pub fn accent() -> Color {
-    hex("#3B5CF6")
+/// Акцент кнопок и активных элементов (в VS Code — цвет кнопки).
+pub fn accent(t: Theme) -> Color {
+    t.accent
 }
 
-pub fn accent_soft() -> Color {
-    accent().alpha(0.14)
+/// Мягкая заливка акцентом: выделенные пункты, герой-карточка, шаги.
+pub fn accent_soft(t: Theme) -> Color {
+    t.accent_text.alpha(if t.dark { 0.18 } else { 0.12 })
 }
 
-pub fn good() -> Color {
-    hex("#22C55E")
+/// Акцентный текст и ссылки (в VS Code — светлее кнопки).
+pub fn accent_text(t: Theme) -> Color {
+    t.accent_text
 }
 
-pub fn warn() -> Color {
-    hex("#F59E0B")
+pub fn good(t: Theme) -> Color {
+    t.good
 }
 
-pub fn danger() -> Color {
-    hex("#EF4444")
+pub fn warn(t: Theme) -> Color {
+    t.warn
 }
 
-pub fn hex(value: &str) -> Color {
-    rune::hex(value).unwrap_or(Color::WHITE)
+pub fn danger(t: Theme) -> Color {
+    t.danger
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -89,20 +95,20 @@ fn button_element(label: &str, kind: ButtonKind, enabled: bool, t: Theme) -> El 
         (t.control_track, t.text_secondary, None)
     } else {
         match kind {
-            ButtonKind::Primary => (accent(), Color::WHITE, None),
+            ButtonKind::Primary => (accent(t), t.on_accent, None),
             ButtonKind::Secondary => (t.card, t.text, Some(t.card_border)),
             ButtonKind::Ghost => (Color::TRANSPARENT, t.text_secondary, None),
-            ButtonKind::Danger => (danger().alpha(0.14), danger(), Some(danger().alpha(0.3))),
+            ButtonKind::Danger => (danger(t).alpha(0.14), danger(t), Some(danger(t).alpha(0.3))),
             ButtonKind::Subtle => (t.control_track, t.text, None),
         }
     };
     let hover = match kind {
-        ButtonKind::Primary => hex("#4F6DF7"),
-        ButtonKind::Danger => danger().alpha(0.22),
+        ButtonKind::Primary => t.accent_hover,
+        ButtonKind::Danger => danger(t).alpha(0.22),
         _ => t.hover,
     };
     let press = match kind {
-        ButtonKind::Primary => hex("#3450D8"),
+        ButtonKind::Primary => t.accent_press,
         _ => t.press,
     };
     let mut element = el()
@@ -162,7 +168,7 @@ pub fn field<S: PageDirty + 'static>(
             input_frame(t, label, edit)
                 .placeholder(placeholder.to_string(), t.text_secondary.alpha(0.55))
                 .fill(t.bg)
-                .caret_color(accent())
+                .caret_color(accent(t))
                 .on_edit(on_edit)
                 .on_input_change(|s: &mut S, _tx| s.mark_page_dirty()),
         )
@@ -205,7 +211,7 @@ pub fn select_trigger<S: 'static>(
         .gap(8.0)
         .center_y()
         .radius(7.0)
-        .border(1.0, if open { accent() } else { t.card_border })
+        .border(1.0, if open { accent(t) } else { t.card_border })
         .border_layout()
         .fill(t.bg)
         .focusable(enabled)
@@ -286,14 +292,14 @@ pub fn select_option<S: 'static>(
         .child(
             text(label.to_string())
                 .font(MONO_SMALL)
-                .color(if selected { accent() } else { t.text })
+                .color(if selected { accent_text(t) } else { t.text })
                 .grow(1.0)
                 .truncate(),
         )
         .child(
             text(if selected { "✓" } else { "" }.to_string())
                 .font(SMALL)
-                .color(accent()),
+                .color(accent_text(t)),
         )
 }
 
@@ -310,7 +316,7 @@ pub fn table_cell<S: PageDirty + 'static>(
     if editable {
         cell.placeholder(placeholder.to_string(), t.text_secondary.alpha(0.55))
             .fill(t.bg)
-            .caret_color(accent())
+            .caret_color(accent(t))
             .on_edit(on_edit)
             .on_input_change(|s: &mut S, _tx| s.mark_page_dirty())
     } else {
@@ -350,7 +356,7 @@ pub fn text_area<S: PageDirty + 'static>(
                 .border(1.0, t.card_border)
                 .border_layout()
                 .color(t.text)
-                .caret_color(accent())
+                .caret_color(accent(t))
                 .on_edit(on_edit)
                 .on_input_change(|s: &mut S, _tx| s.mark_page_dirty()),
         )
@@ -416,7 +422,7 @@ pub fn code_area<S: PageDirty + 'static>(
         .border(1.0, t.card_border)
         .border_layout()
         .color(t.text)
-        .caret_color(accent())
+        .caret_color(accent(t))
         .on_edit(on_edit)
         .on_input_change(|s: &mut S, _tx| s.mark_page_dirty())
 }
@@ -460,7 +466,7 @@ pub fn dialog<S: 'static>(
     let scrim = dismiss.clone();
     el().key(key.to_string())
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .fill(t.bg.alpha(0.6))
+        .fill(t.scrim)
         .center()
         .child(
             col()
@@ -476,7 +482,7 @@ pub fn dialog<S: 'static>(
                     y: 14.0,
                     blur: 48.0,
                     spread: 0.0,
-                    color: Color::BLACK.alpha(0.35),
+                    color: t.shadow,
                     inset: false,
                 })
                 .role("dialog")
@@ -546,8 +552,8 @@ pub fn segment<S: 'static>(
         .focusable(true)
         .role("tab")
         .label(label.to_string())
-        .fill(if active { t.card } else { Color::TRANSPARENT })
-        .hover_fill(if active { t.card } else { t.hover })
+        .fill(if active { t.bg } else { Color::TRANSPARENT })
+        .hover_fill(if active { t.bg } else { t.hover })
         .on_press(on_press)
         .child(text(label.to_string()).font(SMALL).color(if active {
             t.text
@@ -591,7 +597,7 @@ pub fn page_tab<S: 'static>(
                 .px(2.0),
         )
         .child(el().w_full().h(2.0).radius(1.0).fill(if active {
-            accent()
+            accent(t)
         } else {
             Color::TRANSPARENT
         }))
@@ -612,8 +618,8 @@ pub fn warning_row(t: Theme, message: &str) -> El {
         .center_y()
         .padding(10.0)
         .radius(8.0)
-        .fill(warn().alpha(0.12))
-        .child(el().size(6.0, 6.0).radius(3.0).fill(warn()))
+        .fill(warn(t).alpha(0.12))
+        .child(el().size(6.0, 6.0).radius(3.0).fill(warn(t)))
         .child(
             text(message.to_string())
                 .font(SMALL)
@@ -630,8 +636,8 @@ pub fn error_row(t: Theme, message: &str) -> El {
         .center_y()
         .padding(10.0)
         .radius(8.0)
-        .fill(danger().alpha(0.12))
-        .child(el().size(6.0, 6.0).radius(3.0).fill(danger()))
+        .fill(danger(t).alpha(0.12))
+        .child(el().size(6.0, 6.0).radius(3.0).fill(danger(t)))
         .child(
             text(message.to_string())
                 .font(SMALL)
@@ -648,8 +654,8 @@ pub fn success_row(t: Theme, message: &str) -> El {
         .center_y()
         .padding(10.0)
         .radius(8.0)
-        .fill(good().alpha(0.12))
-        .child(el().size(6.0, 6.0).radius(3.0).fill(good()))
+        .fill(good(t).alpha(0.12))
+        .child(el().size(6.0, 6.0).radius(3.0).fill(good(t)))
         .child(
             text(message.to_string())
                 .font(SMALL)
@@ -676,11 +682,11 @@ pub fn switch<S: 'static>(
         .label(label.to_string())
         .checked(value)
         .disabled(!enabled)
-        .fill(if value { accent() } else { t.control_off })
+        .fill(if value { accent(t) } else { t.control_off })
         .child(
             el().size(16.0, 16.0)
                 .radius(8.0)
-                .fill(Color::WHITE)
+                .fill(t.knob)
                 .absolute(if value { 18.0 } else { 2.0 }, 2.0),
         );
     if enabled {

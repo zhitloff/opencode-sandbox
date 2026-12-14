@@ -1,7 +1,7 @@
 //! The landing page: status, quick actions, key numbers and actionable hints.
 
-use rune::tok::Theme;
-use rune::{Color, El, Tx, col, el, row, text};
+use crate::theme::Theme;
+use rune::{El, Tx, col, el, row, text};
 
 use crate::state::{DockerAction, Section, State};
 use crate::ui::components::*;
@@ -16,11 +16,11 @@ pub fn view(s: &State, t: Theme) -> El {
         "Окружение остановлено"
     };
     let status_color = if state.all_running {
-        good()
+        good(t)
     } else if state.any_running {
-        warn()
+        warn(t)
     } else if s.docker.error.is_some() {
-        danger()
+        danger(t)
     } else {
         t.text_secondary
     };
@@ -39,11 +39,11 @@ pub fn view(s: &State, t: Theme) -> El {
         .focusable(true)
         .role("button")
         .label("Открыть UI")
-        .fill(accent())
-        .hover_fill(hex("#4F6DF7"))
-        .press_fill(hex("#3450D8"))
+        .fill(accent(t))
+        .hover_fill(t.accent_hover)
+        .press_fill(t.accent_press)
         .on_press(|s: &mut State, tx: &mut Tx| s.open_ui(tx))
-        .child(text("Открыть UI").font(SMALL).color(Color::WHITE));
+        .child(text("Открыть UI").font(SMALL).color(t.on_accent));
 
     let primary = if state.all_running {
         open_ui
@@ -119,8 +119,8 @@ pub fn view(s: &State, t: Theme) -> El {
         .gap(16.0)
         .padding(22.0)
         .radius(14.0)
-        .fill(accent_soft())
-        .border(1.0, accent().alpha(0.3))
+        .fill(accent_soft(t))
+        .border(1.0, accent(t).alpha(0.3))
         .border_layout()
         .child(
             row()
@@ -194,11 +194,11 @@ pub fn view(s: &State, t: Theme) -> El {
     } else {
         for container in &s.docker.containers {
             let color = if container.running() {
-                good()
+                good(t)
             } else if container.state.eq_ignore_ascii_case("exited") {
                 t.text_secondary
             } else {
-                warn()
+                warn(t)
             };
             list = list.child(
                 row()
@@ -321,8 +321,8 @@ fn step(t: Theme, number: &str, title: &str, body: &str, action: El) -> El {
             el().size(26.0, 26.0)
                 .radius(13.0)
                 .center()
-                .fill(accent_soft())
-                .child(text(number.to_string()).font(TINY).color(accent())),
+                .fill(accent_soft(t))
+                .child(text(number.to_string()).font(TINY).color(accent_text(t))),
         )
         .child(
             col()

@@ -1,7 +1,7 @@
 //! OpenCode page: providers with their models and the agent's permission rules.
 
-use rune::tok::Theme;
-use rune::{Align, Color, El, ScrollSpec, Shadow, Side, TextEdit, col, row, text};
+use crate::theme::Theme;
+use rune::{Align, El, ScrollSpec, Shadow, Side, TextEdit, col, row, text};
 
 use crate::state::{
     DeleteTarget, EditorMode, ModelForm, OpencodeTab, PermissionForm, ProviderForm, RemoteModels,
@@ -255,11 +255,11 @@ fn provider_list(s: &State, t: Theme) -> El {
                 .padding(10.0)
                 .radius(9.0)
                 .fill(if selected {
-                    accent_soft()
+                    accent_soft(t)
                 } else {
                     t.control_track
                 })
-                .hover_fill(if selected { accent_soft() } else { t.hover })
+                .hover_fill(if selected { accent_soft(t) } else { t.hover })
                 .on_press(move |s: &mut State| s.models.select_provider(index))
                 .child(
                     col()
@@ -273,7 +273,7 @@ fn provider_list(s: &State, t: Theme) -> El {
                                 title
                             })
                             .font(SMALL)
-                            .color(if selected { accent() } else { t.text })
+                            .color(if selected { accent_text(t) } else { t.text })
                             .truncate(),
                         )
                         .child(
@@ -286,7 +286,7 @@ fn provider_list(s: &State, t: Theme) -> El {
                 .child(pill(
                     t,
                     &format!("{}", provider.models.len()),
-                    if selected { accent() } else { t.text_secondary },
+                    if selected { accent_text(t) } else { t.text_secondary },
                 )),
         );
     }
@@ -352,7 +352,7 @@ pub fn package_menu(s: &State, t: Theme) -> Option<El> {
                 y: 10.0,
                 blur: 32.0,
                 spread: 0.0,
-                color: Color::BLACK.alpha(0.3),
+                color: t.shadow,
                 inset: false,
             })
             .modal(true, |s: &mut State| s.models.package_open = None)

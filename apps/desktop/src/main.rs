@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 
 mod state;
+mod theme;
 mod ui;
 
 use ocbox_core::ContainerStatus;
