@@ -17,7 +17,8 @@ pub use config::{
     default_workspace_dir, short_path,
 };
 pub use docker::{
-    CommandResult, ContainerStatus, DockerService, EnvironmentState, LogParser, LogStream, PsResult,
+    CommandResult, ContainerStatus, DockerService, EnvironmentState, LogParser, LogStream,
+    ProgressSink, PsResult,
 };
 pub use env::{EnvDocument, EnvEntry};
 pub use logging::{AppLog, MAX_LOG_BYTES, default_log_dir, default_log_file};

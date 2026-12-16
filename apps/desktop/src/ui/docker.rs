@@ -63,40 +63,48 @@ pub fn view(s: &State, t: Theme) -> El {
         |s: &mut State| s.start_action(DockerAction::RestartProxy),
     ));
 
+    let mut info = col()
+        .gap(7.0)
+        .shrink()
+        .child(
+            row()
+                .gap(9.0)
+                .center_y()
+                .child(el().size(9.0, 9.0).radius(5.0).fill(status_color))
+                .child(
+                    text(s.docker.state_label().to_string())
+                        .font(H1)
+                        .color(t.text),
+                ),
+        )
+        .child(
+            text(if let Some(busy) = &s.docker.busy {
+                format!("Выполняется: {busy}…")
+            } else if let Some(error) = &s.docker.error {
+                error.clone()
+            } else {
+                "Состояние обновляется каждые несколько секунд.".into()
+            })
+            .font(SMALL)
+            .color(t.text_secondary)
+            .wrap(),
+        );
+    if let Some(progress) = &s.docker.progress {
+        info = info.child(
+            text(format!("docker: {progress}"))
+                .font(MONO_SMALL)
+                .color(t.text_secondary)
+                .wrap(),
+        );
+    }
+
     let hero = card(t).child(
         row()
             .w_full()
             .justify_between()
             .center_y()
             .gap(20.0)
-            .child(
-                col()
-                    .gap(7.0)
-                    .shrink()
-                    .child(
-                        row()
-                            .gap(9.0)
-                            .center_y()
-                            .child(el().size(9.0, 9.0).radius(5.0).fill(status_color))
-                            .child(
-                                text(s.docker.state_label().to_string())
-                                    .font(H1)
-                                    .color(t.text),
-                            ),
-                    )
-                    .child(
-                        text(if let Some(busy) = &s.docker.busy {
-                            format!("Выполняется: {busy}…")
-                        } else if let Some(error) = &s.docker.error {
-                            error.clone()
-                        } else {
-                            "Состояние обновляется каждые несколько секунд.".into()
-                        })
-                        .font(SMALL)
-                        .color(t.text_secondary)
-                        .wrap(),
-                    ),
-            )
+            .child(info)
             .child(actions),
     );
 

@@ -2,7 +2,7 @@
 //! runs them on background threads and then applies the result to its state.
 
 use std::ffi::{OsStr, OsString};
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -13,6 +13,9 @@ use regex::Regex;
 use serde_json::Value;
 
 use crate::config::ProjectLayout;
+
+/// Получает очищенные строки вывода docker по мере их появления.
+pub type ProgressSink = Arc<dyn Fn(String) + Send + Sync + 'static>;
 
 /// На Windows GUI-процесс без консоли иначе открывает мелькающее консольное
 /// окно для каждого дочернего `docker.exe` (опрос `ps`, логи, команды).
@@ -230,9 +233,37 @@ impl DockerService {
         self.run_compose(&["config", "-q"], 60)
     }
 
+    /// То же, что `compose`, но с потоковой передачей строк вывода: сборка и
+    /// загрузка образа могут идти долго, и пользователь должен видеть прогресс.
+    pub fn compose_streaming(
+        &self,
+        args: &[&str],
+        timeout_seconds: u64,
+        on_line: ProgressSink,
+    ) -> CommandResult {
+        let args: Vec<String> = args.iter().map(|arg| (*arg).to_string()).collect();
+        self.execute_with_progress(
+            self.compose_command(&args),
+            timeout_seconds,
+            Some(on_line),
+        )
+    }
+
     /// Validates an nginx config the official way, with `nginx -t`.
     pub fn check_nginx(&self, config: &Path) -> CommandResult {
-        let command = vec![
+        self.execute(self.nginx_check_command(config), 120)
+    }
+
+    pub fn check_nginx_streaming(&self, config: &Path, on_line: ProgressSink) -> CommandResult {
+        self.execute_with_progress(
+            self.nginx_check_command(config),
+            120,
+            Some(on_line),
+        )
+    }
+
+    fn nginx_check_command(&self, config: &Path) -> Vec<String> {
+        vec![
             self.docker_binary.clone(),
             "run".into(),
             "--rm".into(),
@@ -241,8 +272,7 @@ impl DockerService {
             "nginx:alpine".into(),
             "nginx".into(),
             "-t".into(),
-        ];
-        self.execute(command, 120)
+        ]
     }
 
     pub fn check_docker(&self) -> CommandResult {
@@ -498,6 +528,15 @@ impl DockerService {
     }
 
     fn execute(&self, command: Vec<String>, timeout_seconds: u64) -> CommandResult {
+        self.execute_with_progress(command, timeout_seconds, None)
+    }
+
+    fn execute_with_progress(
+        &self,
+        command: Vec<String>,
+        timeout_seconds: u64,
+        on_line: Option<ProgressSink>,
+    ) -> CommandResult {
         let mut process = hidden_command(&command[0]);
         process.args(&command[1..]);
         process.env("PATH", &self.path_env);
@@ -516,17 +555,19 @@ impl DockerService {
 
         let stdout = child.stdout.take();
         let stderr = child.stderr.take();
+        let out_progress = on_line.clone();
         let out_thread = std::thread::spawn(move || {
             let mut text = String::new();
             if let Some(stream) = stdout {
-                collect_stream(stream, &mut text);
+                collect_stream(stream, &mut text, out_progress);
             }
             text
         });
+        let err_progress = on_line;
         let err_thread = std::thread::spawn(move || {
             let mut text = String::new();
             if let Some(stream) = stderr {
-                collect_stream(stream, &mut text);
+                collect_stream(stream, &mut text, err_progress);
             }
             text
         });
@@ -576,12 +617,49 @@ impl DockerService {
     }
 }
 
-fn collect_stream<R: std::io::Read>(stream: R, text: &mut String) {
-    let reader = BufReader::new(stream);
-    for line in reader.lines() {
-        let Ok(line) = line else { break };
-        text.push_str(&strip_ansi(&line));
-        text.push('\n');
+fn collect_stream<R: Read>(mut stream: R, text: &mut String, progress: Option<ProgressSink>) {
+    let mut buffer = [0u8; 4096];
+    let mut pending: Vec<u8> = Vec::new();
+    loop {
+        let read = match stream.read(&mut buffer) {
+            Ok(0) | Err(_) => break,
+            Ok(read) => read,
+        };
+        pending.extend_from_slice(&buffer[..read]);
+        let mut start = 0;
+        for index in 0..pending.len() {
+            let byte = pending[index];
+            if byte == b'\n' || byte == b'\r' {
+                if index > start {
+                    push_stream_line(&pending[start..index], text, progress.as_ref());
+                }
+                start = index + 1;
+            }
+        }
+        if start > 0 {
+            pending.drain(..start);
+        }
+    }
+    if !pending.is_empty() {
+        push_stream_line(&pending, text, progress.as_ref());
+    }
+}
+
+/// Добавляет строку в собранный вывод и сразу отдаёт её в прогресс, если он
+/// подключён. Docker рисует прогресс `\r`-обновлениями и ANSI-кодами, поэтому
+/// строки режутся по обоим разделителям и очищаются от управляющих символов.
+fn push_stream_line(bytes: &[u8], text: &mut String, progress: Option<&ProgressSink>) {
+    let raw = String::from_utf8_lossy(bytes);
+    let line = strip_ansi(&raw);
+    text.push_str(&line);
+    text.push('\n');
+    if let Some(sink) = progress {
+        let cleaned = line
+            .trim_matches(|c: char| c.is_control() || c.is_whitespace())
+            .to_string();
+        if !cleaned.is_empty() {
+            sink(cleaned);
+        }
     }
 }
 
@@ -965,5 +1043,33 @@ mod tests {
             None
         );
         assert_eq!(LogParser::find_password(""), None);
+    }
+
+    struct SmallChunks<'a>(&'a [u8]);
+
+    impl Read for SmallChunks<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let take = self.0.len().min(buf.len()).min(3);
+            buf[..take].copy_from_slice(&self.0[..take]);
+            self.0 = &self.0[take..];
+            Ok(take)
+        }
+    }
+
+    #[test]
+    fn collect_stream_reports_progress_lines_as_they_arrive() {
+        let input = b"opencode Pulling\r\x1b[2Kopencode 50%\r\n\x1b[32mDone\x1b[0m\n";
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let sink_seen = Arc::clone(&seen);
+        let sink: ProgressSink = Arc::new(move |line| {
+            sink_seen.lock().unwrap().push(line);
+        });
+        let mut full = String::new();
+        collect_stream(SmallChunks(input), &mut full, Some(sink));
+        assert_eq!(full, "opencode Pulling\nopencode 50%\nDone\n");
+        assert_eq!(
+            *seen.lock().unwrap(),
+            vec!["opencode Pulling", "opencode 50%", "Done"]
+        );
     }
 }

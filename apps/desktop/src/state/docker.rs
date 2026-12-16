@@ -1,11 +1,12 @@
 //! Docker page state and available compose actions.
 
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
-use ocbox_core::{ContainerStatus, DockerService, PsResult};
+use ocbox_core::{AppLog, ContainerStatus, DockerService, ProgressSink, PsResult};
 use rune::Tx;
 
-use super::State;
+use super::{LogsTab, Section, State};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DockerAction {
@@ -48,6 +49,8 @@ pub struct DockerPage {
     pub error: Option<String>,
     pub loading: bool,
     pub busy: Option<String>,
+    /// Последняя строка прогресса текущей docker-команды.
+    pub progress: Option<String>,
     pub result: Option<(String, bool)>,
     pub logs: String,
     pub logs_visible: bool,
@@ -254,6 +257,7 @@ impl State {
         };
 
         self.docker.busy = Some(action.label().to_string());
+        self.docker.progress = None;
         self.docker.result = None;
         // Пароль opencode печатается в логах при старте: после перезапуска
         // старый пароль может быть уже недействителен.
@@ -268,19 +272,97 @@ impl State {
             self.docker.password = None;
         }
         let label = action.label();
-        self.log_info(format!("Docker: {label} — запуск"));
+        let slow = matches!(
+            action,
+            DockerAction::Up
+                | DockerAction::RestartAll
+                | DockerAction::RestartOpencode
+                | DockerAction::RecreateOpencode
+                | DockerAction::Build
+        );
+        self.log_info(format!(
+            "Docker: {label} — запуск{}",
+            if slow {
+                " (сборка и загрузка образов могут занять несколько минут)"
+            } else {
+                ""
+            }
+        ));
+        let log_path = self.logs.path.clone();
+        let progress_handle = handle.clone();
         rune::task::spawn("ocbox docker action", move || {
+            let app_log = AppLog::new(log_path);
+            let last_ui_update = Arc::new(Mutex::new(Instant::now() - Duration::from_secs(1)));
+            let progress_log = app_log.clone();
+            let progress_handle = progress_handle.clone();
+            let progress_sink: ProgressSink = Arc::new(move |line: String| {
+                progress_log.info(format!("Docker: {label}: {line}"));
+                let due = {
+                    let mut last = last_ui_update
+                        .lock()
+                        .unwrap_or_else(|error| error.into_inner());
+                    let now = Instant::now();
+                    if now.duration_since(*last) >= Duration::from_millis(150) {
+                        *last = now;
+                        true
+                    } else {
+                        false
+                    }
+                };
+                if due {
+                    progress_handle.update(move |state, tx| {
+                        state.docker.progress = Some(line);
+                        if state.section == Section::Logs
+                            && state.logs.tab == LogsTab::Application
+                        {
+                            state.refresh_logs();
+                        }
+                        tx.instant();
+                    });
+                }
+            });
             let service = DockerService::new(layout.clone());
             let result = match action {
-                DockerAction::Up => service.up(),
-                DockerAction::Down => service.down(),
-                DockerAction::RestartAll => service.restart_all(),
-                DockerAction::RestartOpencode => service.restart_opencode(),
-                DockerAction::RecreateOpencode => service.recreate_opencode(),
-                DockerAction::RestartProxy => service.restart_proxy(),
-                DockerAction::CheckCompose => service.check_compose_config(),
-                DockerAction::CheckNginx => service.check_nginx(&layout.nginx_conf()),
-                DockerAction::Build => service.build(),
+                DockerAction::Up => service.compose_streaming(
+                    &["up", "-d"],
+                    600,
+                    Arc::clone(&progress_sink),
+                ),
+                DockerAction::Down => service.compose_streaming(
+                    &["down"],
+                    600,
+                    Arc::clone(&progress_sink),
+                ),
+                DockerAction::RestartAll => service.compose_streaming(
+                    &["up", "-d", "--force-recreate"],
+                    600,
+                    Arc::clone(&progress_sink),
+                ),
+                DockerAction::RestartOpencode | DockerAction::RecreateOpencode => service
+                    .compose_streaming(
+                        &["up", "-d", "--force-recreate", "opencode"],
+                        600,
+                        Arc::clone(&progress_sink),
+                    ),
+                DockerAction::RestartProxy => service.compose_streaming(
+                    &["restart", "proxy"],
+                    600,
+                    Arc::clone(&progress_sink),
+                ),
+                DockerAction::CheckCompose => service.compose_streaming(
+                    &["config", "-q"],
+                    60,
+                    Arc::clone(&progress_sink),
+                ),
+                DockerAction::CheckNginx => service.check_nginx_streaming(
+                    &layout.nginx_conf(),
+                    Arc::clone(&progress_sink),
+                ),
+                DockerAction::Build => service.compose_streaming(
+                    &["build"],
+                    1800,
+                    Arc::clone(&progress_sink),
+                ),
                 DockerAction::Logs => service.logs_both(300),
                 DockerAction::Password => service.logs_both(500),
             };
@@ -298,6 +380,7 @@ impl State {
             let command_line = result.command_line();
             handle.update(move |state, tx| {
                 state.docker.busy = None;
+                state.docker.progress = None;
                 state.apply_ps(ps);
                 if let Some(logs) = logs {
                     let lines = logs.lines().count();
@@ -348,6 +431,9 @@ impl State {
                 }
                 state.docker.result = Some((text.clone(), command_ok));
                 state.set_toast(text, command_ok);
+                if state.section == Section::Logs && state.logs.tab == LogsTab::Application {
+                    state.refresh_logs();
+                }
                 tx.instant();
             });
         })

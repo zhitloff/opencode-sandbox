@@ -393,13 +393,17 @@ fn status_bar(s: &State, t: Theme) -> El {
     let (message, color) = match &s.toast {
         Some(toast) if toast.ok => (toast.text.clone(), good(t)),
         Some(toast) => (toast.text.clone(), danger(t)),
-        None if s.docker.busy.is_some() => (
-            format!(
+        None if s.docker.busy.is_some() => {
+            let mut message = format!(
                 "Выполняется: {}…",
                 s.docker.busy.clone().unwrap_or_default()
-            ),
-            warn(t),
-        ),
+            );
+            if let Some(progress) = &s.docker.progress {
+                message.push(' ');
+                message.push_str(progress);
+            }
+            (message, warn(t))
+        }
         None => (
             if s.docker.error.is_some() {
                 "Docker недоступен — проверьте Docker Desktop".to_string()
