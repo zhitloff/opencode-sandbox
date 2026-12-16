@@ -148,11 +148,26 @@ scripts/package-macos.sh
 `MACOS_NOTARY_PROFILE` либо `MACOS_NOTARY_APPLE_ID`, `MACOS_NOTARY_TEAM_ID`,
 `MACOS_NOTARY_PASSWORD`.
 
+## Сборка для Windows
+
+```powershell
+scripts\package-windows.ps1
+```
+
+Скрипт собирает release-бинарник под `x86_64-pc-windows-msvc`, встраивает
+иконку и сведения о приложении в `OpenCode Sandbox.exe`, упаковывает его в
+`dist/OpenCode-Sandbox-<версия>-windows-x64.zip` (внутри папка «OpenCode
+Sandbox») и пишет `SHA256SUMS-windows-x64.txt`. Для ARM-сборки используйте
+`-Target aarch64-pc-windows-msvc` (предварительно
+`rustup target add aarch64-pc-windows-msvc`), для сборки из готового
+бинарника — `-SkipBuild`.
+
 ## Релиз
 
 Пуш тега `vX.Y.Z` запускает `.github/workflows/release.yml`: тесты, сборка для
-`arm64` и `x64`, публикация DMG, ZIP и `SHA256SUMS.txt` в GitHub Release. Версия
-тега должна совпадать с `[workspace.package].version` в `Cargo.toml`.
+macOS (`arm64` и `x64`) и Windows (`x64`), публикация DMG, ZIP и
+`SHA256SUMS.txt` в GitHub Release. Версия тега должна совпадать с
+`[workspace.package].version` в `Cargo.toml`.
 
 ```bash
 scripts/release.sh --bump minor   # поднять версию, закоммитить, поставить тег и запушить

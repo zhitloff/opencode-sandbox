@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Готовит и отправляет тег vX.Y.Z в GitHub — запускает Actions-релиз
-# (.github/workflows/release.yml), который соберёт DMG/ZIP и опубликует Release.
+# (.github/workflows/release.yml), который соберёт DMG/ZIP для macOS и ZIP для
+# Windows и опубликует Release.
 #
 # Использование:
 #   scripts/release.sh [--bump patch|minor|major] [--skip-tests] [--dry-run]

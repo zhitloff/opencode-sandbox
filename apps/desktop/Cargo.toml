@@ -13,3 +13,6 @@ path = "src/main.rs"
 [dependencies]
 ocbox-core = { workspace = true }
 rune = { workspace = true }
+
+[target.'cfg(windows)'.build-dependencies]
+tauri-winres = "0.3"

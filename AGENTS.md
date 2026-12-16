@@ -11,6 +11,8 @@ Rust 2024 + [Rune](https://github.com/anomalyco/rune) desktop-оболочка �
 - `cargo test -p ocbox-core` — только ядро (парсеры и round-trip).
 - `cargo run -p opencode-sandbox -- --snap /tmp/x.png --scene proxy --settle` —
   headless-снимок сцены.
+- `scripts/package-windows.ps1` — собрать и упаковать ZIP-дистрибутив для
+  Windows в `dist/`.
 
 ## Устройство
 

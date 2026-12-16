@@ -140,9 +140,66 @@ jobs:
             dist/SHA256SUMS-macos-${{ matrix.arch }}.txt
           if-no-files-found: error
 
+  build-windows:
+    name: Windows x64
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+
+      - name: Проверить версию
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(awk '
+            /^\[workspace\.package\]/ { in_section = 1; next }
+            /^\[/ { in_section = 0 }
+            in_section && /^version[[:space:]]*=/ {
+              sub(/^[^=]*=[[:space:]]*"/, "")
+              sub(/".*$/, "")
+              print
+              exit
+            }
+          ' Cargo.toml)
+          tag="${{ github.event.inputs.tag || github.ref_name }}"
+          if [[ "$tag" != "v$version" ]]; then
+            echo "::error::Тег $tag не совпадает с версией в Cargo.toml (v$version)"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Установить Rust и target
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup show active-toolchain || rustup toolchain install
+          rustup target add x86_64-pc-windows-msvc
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: windows-x64
+
+      - name: Собрать ZIP
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          ./scripts/package-windows.ps1 -Target x86_64-pc-windows-msvc -OutDir dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          path: |
+            dist/*.zip
+            dist/SHA256SUMS-windows-x64.txt
+          if-no-files-found: error
+
   release:
     name: Публикация релиза
-    needs: [test, build]
+    needs: [test, build, build-windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -150,7 +207,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: dist
-          pattern: macos-*
+          pattern: "*"
           merge-multiple: true
 
       - name: Собрать контрольные суммы
@@ -158,8 +215,8 @@ jobs:
         run: |
           set -euo pipefail
           cd dist
-          cat SHA256SUMS-macos-*.txt > SHA256SUMS.txt
-          rm -f SHA256SUMS-macos-*.txt
+          cat SHA256SUMS-*.txt > SHA256SUMS.txt
+          rm -f SHA256SUMS-*.txt
           cat SHA256SUMS.txt
 
       - name: Заметки релиза
@@ -171,14 +228,15 @@ jobs:
           cat > release-notes.md <<EOF
           ## OpenCode Sandbox ${TAG}
 
-          Сборки для macOS. Выберите файл под свой процессор:
+          Сборки для macOS и Windows. Выберите файл под свою систему:
 
-          | Процессор | DMG | ZIP |
+          | Система | DMG | ZIP |
           | --- | --- | --- |
-          | Apple Silicon (M1–M4) | \`OpenCode-Sandbox-${TAG#v}-macos-arm64.dmg\` | \`OpenCode-Sandbox-${TAG#v}-macos-arm64.zip\` |
-          | Intel | \`OpenCode-Sandbox-${TAG#v}-macos-x64.dmg\` | \`OpenCode-Sandbox-${TAG#v}-macos-x64.zip\` |
+          | macOS, Apple Silicon (M1–M4) | \`OpenCode-Sandbox-${TAG#v}-macos-arm64.dmg\` | \`OpenCode-Sandbox-${TAG#v}-macos-arm64.zip\` |
+          | macOS, Intel | \`OpenCode-Sandbox-${TAG#v}-macos-x64.dmg\` | \`OpenCode-Sandbox-${TAG#v}-macos-x64.zip\` |
+          | Windows x64 | — | \`OpenCode-Sandbox-${TAG#v}-windows-x64.zip\` |
 
-          ### Установка
+          ### Установка в macOS
 
           1. Скачайте DMG (или ZIP) для своего Mac.
           2. Откройте образ и перетащите «OpenCode Sandbox» в «Программы».
@@ -189,7 +247,14 @@ jobs:
              xattr -dr com.apple.quarantine "/Applications/OpenCode Sandbox.app"
              \`\`\`
 
-          4. Для работы нужен Docker Desktop с командой \`docker compose\`.
+          ### Установка в Windows
+
+          1. Скачайте ZIP для Windows x64 и распакуйте его в удобную папку.
+          2. Запустите \`OpenCode Sandbox.exe\`. Сборка не подписана сертификатом,
+             поэтому SmartScreen может показать предупреждение: нажмите
+             «Подробнее» → «Выполнить в любом случае».
+
+          Для работы нужен Docker Desktop с командой \`docker compose\`.
 
           Контрольные суммы файлов — в \`SHA256SUMS.txt\`.
           EOF

@@ -1,6 +1,7 @@
 //! OpenCode Sandbox — a friendly desktop shell for opencode in an isolated
 //! docker network. UI is built with Rune (the library used by opencode-rune).
 
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 #![forbid(unsafe_code)]
 
 mod state;
