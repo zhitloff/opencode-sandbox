@@ -100,10 +100,7 @@ try {
     }
 
     $StageName = "OpenCode Sandbox"
-    $Stage = Join-Path $OutDirPath $StageName
-    if (Test-Path -LiteralPath $Stage) {
-        Remove-Item -LiteralPath $Stage -Recurse -Force
-    }
+    $Stage = Join-Path ([System.IO.Path]::GetTempPath()) ("ocbox-package-" + [System.Guid]::NewGuid().ToString("N"))
     New-Item -ItemType Directory -Path $Stage -Force | Out-Null
 
     $StageExe = Join-Path $Stage "$StageName.exe"

@@ -14,6 +14,22 @@ use serde_json::Value;
 
 use crate::config::ProjectLayout;
 
+/// На Windows GUI-процесс без консоли иначе открывает мелькающее консольное
+/// окно для каждого дочернего `docker.exe` (опрос `ps`, логи, команды).
+#[cfg(windows)]
+fn hidden_command(program: &str) -> Command {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let mut process = Command::new(program);
+    process.creation_flags(CREATE_NO_WINDOW);
+    process
+}
+
+#[cfg(not(windows))]
+fn hidden_command(program: &str) -> Command {
+    Command::new(program)
+}
+
 /// State of one container from `docker compose ps`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ContainerStatus {
@@ -414,7 +430,7 @@ impl DockerService {
             "opencode".into(),
             "proxy".into(),
         ]);
-        let mut process = Command::new(&command[0]);
+        let mut process = hidden_command(&command[0]);
         process.args(&command[1..]);
         process.env("PATH", &self.path_env);
         process.current_dir(self.layout.root());
@@ -482,7 +498,7 @@ impl DockerService {
     }
 
     fn execute(&self, command: Vec<String>, timeout_seconds: u64) -> CommandResult {
-        let mut process = Command::new(&command[0]);
+        let mut process = hidden_command(&command[0]);
         process.args(&command[1..]);
         process.env("PATH", &self.path_env);
         process.current_dir(self.layout.root());
