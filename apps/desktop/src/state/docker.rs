@@ -324,7 +324,7 @@ impl State {
             let service = DockerService::new(layout.clone());
             let result = match action {
                 DockerAction::Up => service.compose_streaming(
-                    &["up", "-d"],
+                    &["up", "-d", "--build"],
                     600,
                     Arc::clone(&progress_sink),
                 ),
@@ -334,13 +334,13 @@ impl State {
                     Arc::clone(&progress_sink),
                 ),
                 DockerAction::RestartAll => service.compose_streaming(
-                    &["up", "-d", "--force-recreate"],
+                    &["up", "-d", "--build", "--force-recreate"],
                     600,
                     Arc::clone(&progress_sink),
                 ),
                 DockerAction::RestartOpencode | DockerAction::RecreateOpencode => service
                     .compose_streaming(
-                        &["up", "-d", "--force-recreate", "opencode"],
+                        &["up", "-d", "--build", "--force-recreate", "opencode"],
                         600,
                         Arc::clone(&progress_sink),
                     ),

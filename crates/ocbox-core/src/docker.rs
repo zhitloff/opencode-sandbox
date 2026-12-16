@@ -193,8 +193,11 @@ impl DockerService {
         )
     }
 
+    /// `--build` обязателен: с парой `build:` + `image: opencode-dev:latest`
+    /// Compose сначала пытается тянуть локальный образ из реестра и пишет
+    /// «pull access denied», только потом собирает. Флаг сразу выбирает сборку.
     pub fn up(&self) -> CommandResult {
-        self.run_compose(&["up", "-d"], 600)
+        self.run_compose(&["up", "-d", "--build"], 600)
     }
 
     /// Building the image installs a full toolchain and may take a long time.
@@ -216,7 +219,7 @@ impl DockerService {
     /// Пересоздаёт контейнер opencode, чтобы применились переменные окружения
     /// из `.env` (обычный restart их не перечитывает).
     pub fn recreate_opencode(&self) -> CommandResult {
-        self.run_compose(&["up", "-d", "--force-recreate", "opencode"], 600)
+        self.run_compose(&["up", "-d", "--build", "--force-recreate", "opencode"], 600)
     }
 
     pub fn restart_proxy(&self) -> CommandResult {
@@ -226,7 +229,7 @@ impl DockerService {
     /// Перезапускает окружение с пересозданием контейнеров, чтобы `.env` и
     /// `docker-compose.yml` применились без ручного «Пересоздать opencode».
     pub fn restart_all(&self) -> CommandResult {
-        self.run_compose(&["up", "-d", "--force-recreate"], 600)
+        self.run_compose(&["up", "-d", "--build", "--force-recreate"], 600)
     }
 
     pub fn check_compose_config(&self) -> CommandResult {
